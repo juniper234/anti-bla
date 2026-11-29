@@ -2,7 +2,7 @@ import { BOUNDS, Reader, demand, inspect, name, options, sha, supported, view } 
 const valueTypes:Record<number,string>={127:'i32',126:'i64',125:'f32',124:'f64',123:'v128',112:'funcref',111:'externref'};
 export function inspectWasm(bytes:Buffer,raw?:{exportName?:string;offset?:number;limit?:number}):object {
   return inspect(bytes,'wasm','bounded core section/type/import/export/function-body inspection; instruction semantics and global validity UNKNOWN',()=>{
-    const o=options(raw,'exportName'); demand(bytes.subarray(0,8).equals(Buffer.from('0061736d01000000','hex')),'invalid WASM magic/version');
+    const o=options(raw,'exportName',true); demand(bytes.subarray(0,8).equals(Buffer.from('0061736d01000000','hex')),'invalid WASM magic/version');
     const r=new Reader(bytes,8),types:Array<{params:string[];results:string[]}>=[],functions:number[]=[],bodies:Array<{offset:number;length:number;locals:number}>=[];
     const exports:Array<{offset:number;length:number;kind:number;index:number}>=[],custom:Array<Record<string,unknown>>=[],seen=new Set<number>();
     const totals=[0,0,0,0];let importedFunctions=0,lastRank=0,sections=0,typedValues=0;
@@ -27,7 +27,7 @@ export function inspectWasm(bytes:Buffer,raw?:{exportName?:string;offset?:number
     demand(bodies.length===functions.length-importedFunctions,'function/code count mismatch');
     for(const e of exports)demand(e.index<totals[e.kind]!,'export index outside definition space');
     const entry=(e:typeof exports[number])=>({name:name(bytes,e.offset,e.length),kind:['function','table','memory','global'][e.kind],index:e.index});
-    const result:Record<string,unknown>={sections,customSections:{count:sections-seen.size,entries:custom},exports:{count:exports.length,offset:o.selector?0:o.offset,entries:o.selector?[]:exports.slice(o.offset,o.offset+o.limit).map(entry)},imports:{functionCount:importedFunctions},limitations:['Custom section contents are untrusted indexed provenance.','Code body bytes are recovered without executing or validating every instruction.','Stripped debug information cannot be recovered.']};
+    const result:Record<string,unknown>={sections,customSections:{count:sections-seen.size,entries:custom},exports:{count:exports.length,offset:o.selector!==undefined?0:o.offset,entries:o.selector!==undefined?[]:exports.slice(o.offset,o.offset+o.limit).map(entry)},imports:{functionCount:importedFunctions},limitations:['Custom section contents are untrusted indexed provenance.','Code body bytes are recovered without executing or validating every instruction.','Stripped debug information cannot be recovered.']};
     if(o.selector!==undefined){const key=Buffer.from(o.selector),e=exports.find(e=>e.length===key.length&&bytes.subarray(e.offset,e.offset+e.length).equals(key));supported(e,'requested export not found');supported(e.kind===0,'selected export is not a function');const body=bodies[e.index-importedFunctions];supported(body,'selected export is imported; no local body');result.selected={...entry(e),functionIndex:e.index,type:types[functions[e.index]!],aliasCount:exports.filter(x=>x.kind===e.kind&&x.index===e.index).length,body:view(bytes,body.offset,body.length,o.offset,o.limit),locals:body.locals};}
     return result;
   });

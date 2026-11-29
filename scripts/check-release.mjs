@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -34,8 +35,13 @@ for (const file of files) {
   }
 }
 const pkg = json('package.json');
+if (pkg.name !== 'anti-bla' || pkg.version !== '0.1.1') errors.push({ file: 'package.json', issue: 'maintenance release identity mismatch' });
 for (const file of ['package-lock.json', 'npm-shrinkwrap.json', '.codex-plugin/plugin.json', '.claude-plugin/plugin.json']) {
-  if (json(file).version !== pkg.version) errors.push({ file, issue: 'release version mismatch' });
+  const metadata = json(file);
+  if (metadata.version !== pkg.version || metadata.name !== pkg.name) errors.push({ file, issue: 'release identity mismatch' });
+  if (file.endsWith('lock.json') || file === 'npm-shrinkwrap.json') {
+    if (metadata.packages?.['']?.version !== pkg.version || metadata.packages?.['']?.name !== pkg.name) errors.push({ file, issue: 'root lock package identity mismatch' });
+  }
 }
 if (!blob('src/contracts.ts').toString().includes(`export const VERSION = '${pkg.version}';`)) errors.push({ file: 'src/contracts.ts', issue: 'runtime version mismatch' });
 const inventory = json('docs/shield-inventory.json');
@@ -43,6 +49,13 @@ if (inventory.files.length !== 51 || new Set(inventory.files.map(f => f.path)).s
 const svg = blob('assets/readme-hero.svg').toString();
 if (/<(?:script|foreignObject|iframe)\b|(?:href|src)\s*=\s*["'](?:https?:|javascript:)/i.test(svg)) errors.push({ file: 'assets/readme-hero.svg', issue: 'active or external SVG content' });
 const summary = json('reports/v0.1-summary.json');
-if (summary.version !== pkg.version || summary.measurements.fresh_agents.incremental_agent_win !== false || summary.measurements.genuine_flutter.exact_typed_labels !== 2) errors.push({ file: 'reports/v0.1-summary.json', issue: 'scope/version mismatch' });
+const summaryHash = createHash('sha256').update(blob('reports/v0.1-summary.json')).digest('hex');
+if (summaryHash !== '986e48c80342610e65adadbaf876f5d774e4526403269fcf1bba913681f4f42b' ||
+    summary.version !== '0.1.0' || summary.tag !== 'v0.1' ||
+    summary.public_source_validation?.portable_tests !== 326 || summary.public_source_validation?.passed !== 326 ||
+    summary.measurements?.fresh_agents?.incremental_agent_win !== false || summary.measurements?.genuine_flutter?.exact_typed_labels !== 2 ||
+    summary.evidence?.leaked_upstream_challenge_answers_used !== false || summary.evidence?.replays_are_new_independent_seeds !== false) {
+  errors.push({ file: 'reports/v0.1-summary.json', issue: 'historical v0.1 evidence or bytes changed' });
+}
 console.log(JSON.stringify({ status: errors.length ? 'FAIL' : 'PUBLIC_INDEX_VERIFIED', version: pkg.version, files: files.length, bytes, errors }, null, 2));
 process.exitCode = errors.length ? 1 : 0;

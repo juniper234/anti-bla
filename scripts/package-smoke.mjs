@@ -132,8 +132,14 @@ try {
   report.npm = { executable: npm, version: (await command('npm-version', process.execPath, [npm, '--version'])).stdout.trim(), identity: await identity(npm) };
   const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   const shrinkwrap = JSON.parse(await readFile(path.join(root, 'npm-shrinkwrap.json'), 'utf8'));
-  check('private distribution and matching lock identity', pkg.private === true && pkg.name === shrinkwrap.name && pkg.version === shrinkwrap.version);
+  const packageLock = JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8'));
+  check('private maintenance distribution identity', pkg.private === true && pkg.name === 'anti-bla' && pkg.version === '0.1.1');
+  for (const [name, lock] of [['package-lock', packageLock], ['shrinkwrap', shrinkwrap]]) {
+    check(`${name}: release and root package identity`, lock.name === pkg.name && lock.version === pkg.version &&
+      lock.packages?.['']?.name === pkg.name && lock.packages?.['']?.version === pkg.version);
+  }
   const packed = JSON.parse((await command('pack', process.execPath, [npm, 'pack', '--json', '--ignore-scripts', '--pack-destination', release, '--cache', cache])).stdout)[0];
+  check('packed package identity', packed.name === pkg.name && packed.version === pkg.version);
   const tarball = path.join(release, packed.filename);
   const bytes = await readFile(tarball);
   report.tarball = { ...await identity(tarball), integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64'), npmMetadata: packed };
@@ -155,6 +161,14 @@ try {
   const installed = path.join(clientDir, 'node_modules', 'anti-bla');
   report.installedPackage = installed;
   const installedPkg = JSON.parse(await readFile(path.join(installed, 'package.json'), 'utf8'));
+  const installedLock = JSON.parse(await readFile(path.join(installed, 'npm-shrinkwrap.json'), 'utf8'));
+  check('installed package and lock identity', installedPkg.name === pkg.name && installedPkg.version === pkg.version &&
+    installedLock.name === pkg.name && installedLock.version === pkg.version &&
+    installedLock.packages?.['']?.name === pkg.name && installedLock.packages?.['']?.version === pkg.version);
+  for (const manifest of ['.codex-plugin/plugin.json', '.claude-plugin/plugin.json']) {
+    const metadata = JSON.parse(await readFile(path.join(installed, manifest), 'utf8'));
+    check(`${manifest}: installed plugin identity`, metadata.name === pkg.name && metadata.version === pkg.version);
+  }
   const cli = path.join(installed, installedPkg.bin['anti-bla']);
   check('installed CLI exists with shebang', (await stat(cli)).isFile() && (await readFile(cli, 'utf8')).startsWith('#!/usr/bin/env node'));
   for (const file of report.packedFileIdentities) {
@@ -162,18 +176,34 @@ try {
   }
   check('no source checkout or test payload installed', !(await readdir(installed)).some(p => ['research', 'scratch', 'src', 'test', '.runtime', '.tools'].includes(p)));
   check('only curated public reports installed', JSON.stringify((await readdir(path.join(installed, 'reports'))).sort()) === JSON.stringify(['README.md', 'v0.1-summary.json']));
+  const historicalBytes = await readFile(path.join(installed, 'reports', 'v0.1-summary.json'));
+  const historical = JSON.parse(historicalBytes);
+  check('installed historical v0.1 evidence unchanged', sha(historicalBytes) === '986e48c80342610e65adadbaf876f5d774e4526403269fcf1bba913681f4f42b' &&
+    historical.version === '0.1.0' && historical.tag === 'v0.1' && historical.public_source_validation?.passed === 326 &&
+    historical.measurements?.fresh_agents?.incremental_agent_win === false && historical.measurements?.genuine_flutter?.exact_typed_labels === 2);
   const artifactRoot = path.join(work, 'owned inputs');
   const workspace = path.join(work, 'explicit views');
   await mkdir(artifactRoot); await mkdir(workspace);
   const input = path.join(artifactRoot, 'sample.bin');
   const js = path.join(artifactRoot, 'owned.mjs');
+  const wasm = path.join(artifactRoot, 'empty-export.wasm');
   await writeFile(input, 'abc', { flag: 'wx' });
   await writeFile(js, 'export function register(router) { return router.post("/api/owned/package-smoke", 42); }\n', { flag: 'wx' });
+  // Two local function exports, empty and "x", share an inert two-byte body.
+  await writeFile(wasm, Buffer.from('0061736d0100000001040160000003020100070802000000017800000a040102000b', 'hex'), { flag: 'wx' });
   const original = await identity(js);
   const callCli = async (name, args, codes) => JSON.parse((await command(name, process.execPath, [cli, ...args], clientDir, codes)).stdout);
   check('bare installed help', (await callCli('help', ['--help'])).status === 'ok');
   const version = (await command('version', process.execPath, [cli, '--version'], clientDir)).stdout.trim();
   check('installed version identity', version === pkg.version);
+  const selectedWasm = await callCli('wasm-empty-export', ['inspect-wasm', wasm, '--root', artifactRoot, '--export-name', '']);
+  check('installed CLI selects empty WASM export and exact body bytes', selectedWasm.status === 'ok' &&
+    selectedWasm.analysis?.status === 'ok' && selectedWasm.analysis.selected?.name?.preview === '' &&
+    selectedWasm.analysis.selected?.name?.byteLength === 0 && selectedWasm.analysis.selected?.aliasCount === 2 &&
+    selectedWasm.analysis.selected?.body?.base64 === 'AAs=' && selectedWasm.analysis.exports?.entries?.length === 0);
+  const listedWasm = await callCli('wasm-export-list', ['inspect-wasm', wasm, '--root', artifactRoot]);
+  check('installed CLI lists WASM exports without selector', listedWasm.status === 'ok' && listedWasm.analysis?.status === 'ok' &&
+    listedWasm.analysis.selected === undefined && JSON.stringify(listedWasm.analysis.exports?.entries?.map(entry => entry.name.preview)) === JSON.stringify(['', 'x']));
   const capabilities = await callCli('default-capabilities', ['capabilities', '--root', artifactRoot]);
   check('default package has no write operation', capabilities.analysisWrites === false && !capabilities.operations.includes('prepare_javascript_view'));
   const result = await callCli('inspect', ['inspect-artifact', input, '--root', artifactRoot]);

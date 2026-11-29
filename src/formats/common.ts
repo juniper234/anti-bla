@@ -17,12 +17,12 @@ export function name(bytes:Buffer,offset:number,length:number):Record<string,unk
   let n=Math.min(length,128); while(n>0 && !isUtf8(slice.subarray(0,n))) n--;
   return {preview:slice.subarray(0,n).toString('utf8'),byteLength:length,sha256:sha(slice),range:{offset,length},truncated:n<length};
 }
-export function options(raw:unknown,key:string):{selector:string|undefined;offset:number;limit:number} {
+export function options(raw:unknown,key:string,allowEmpty=false):{selector:string|undefined;offset:number;limit:number} {
   demand(raw===undefined || (raw!==null && typeof raw==='object' && !Array.isArray(raw)),'options must be an object');
   const o=(raw??{}) as Record<string,unknown>;
   demand(Object.keys(o).every(k=>[key,'offset','limit'].includes(k)),'unknown option');
   const selector=o[key]; demand(selector===undefined || typeof selector==='string','selector must be a string');
-  demand(selector===undefined || (Buffer.byteLength(selector as string)<=4096 && (selector as string).length>0),'selector exceeds 4096 UTF-8 bytes or is empty');
+  demand(selector===undefined || (Buffer.byteLength(selector as string)<=4096 && (allowEmpty || (selector as string).length>0)),'selector exceeds 4096 UTF-8 bytes or is empty');
   const offset=o.offset??0, limit=o.limit??(selector!==undefined && key!=='table'?4096:20);
   const max=selector!==undefined && key!=='table'?4096:100;
   demand(Number.isSafeInteger(offset) && Number(offset)>=0,'offset must be a nonnegative safe integer');

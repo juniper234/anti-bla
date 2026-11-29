@@ -12,7 +12,7 @@
   <g font-family="Segoe UI,Inter,Arial,sans-serif">
     <rect x="58" y="43" width="168" height="29" rx="14.5" fill="#93f5bb" fill-opacity=".1" stroke="#93f5bb" stroke-opacity=".3"/>
     <circle cx="75" cy="57.5" r="4" fill="#93f5bb"/>
-    <text x="88" y="62" fill="#b4efc9" font-size="12" font-weight="600" letter-spacing="1.5">RESEARCH / v0.1</text>
+    <text x="88" y="62" fill="#b4efc9" font-size="12" font-weight="600" letter-spacing="1.5">RESEARCH / v0.1.1</text>
     <text x="54" y="174" fill="#f0f7f2" font-size="90" font-weight="750" letter-spacing="-4">Anti-BLA</text>
     <text x="59" y="232" fill="#9af1bc" font-size="34" font-weight="500" letter-spacing="-.6">In response to BLA.</text>
     <text x="60" y="283" fill="#a1b5a9" font-size="19">Preserve the original. Follow the evidence.</text>

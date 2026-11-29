@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 export const limitSchema = z.strictObject({
   maxInputBytes: z.number().int().min(1).max(256 * 1024 * 1024).default(64 * 1024 * 1024),
   maxOutputBytes: z.number().int().min(1024).max(256 * 1024).default(64 * 1024),
@@ -49,7 +49,7 @@ export const operations = {
   prepare_javascript_view:z.strictObject({path:inputPath,...javascriptOptions}),
   inspect_native:z.strictObject({path:inputPath,...pageOptions}),
   inspect_sqlite:z.strictObject({path:inputPath,table:selector.optional(),...pageOptions}),
-  inspect_wasm:z.strictObject({path:inputPath,exportName:selector.optional(),offset:pageOptions.offset,
+  inspect_wasm:z.strictObject({path:inputPath,exportName:z.string().max(4096).optional(),offset:pageOptions.offset,
     limit:z.number().int().min(1).max(4096).optional()}).refine(o=>o.exportName!==undefined||o.limit===undefined||o.limit<=100),
   inspect_model:z.strictObject({path:inputPath,tensor:selector.optional(),offset:pageOptions.offset,
     limit:z.number().int().min(1).max(4096).optional()}).refine(o=>o.tensor!==undefined||o.limit===undefined||o.limit<=100),

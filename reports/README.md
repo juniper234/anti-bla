@@ -1,6 +1,6 @@
 # Public research summary
 
-[v0.1-summary.json](v0.1-summary.json) is the curated machine-readable summary for the public release. The [coverage guide](../docs/COVERAGE.md) explains what each result establishes and what remains unknown.
+[v0.1-summary.json](v0.1-summary.json) is the curated machine-readable summary for the original v0.1 release. The [coverage guide](../docs/COVERAGE.md) explains what each result establishes and what remains unknown.
 
 Raw provider streams, local fixture artifacts, filesystem paths, internal coordination logs and tool downloads are deliberately excluded from this repository. The technical guides retain names of historical local records for traceability. Their presence in a guide does not imply the raw record is included here.
 
