@@ -226,6 +226,12 @@ test('rejects a reused case challenge even when the transcript and digest agree'
   await assert.rejects(async () => verifyEvidenceBundle(dir, identity));
 });
 
+test('a verification retry must use the attempt that produced the Windows records', t => {
+  const dir = bundle(t);
+  assert.equal(verifyEvidenceBundle(dir, identity).attempt, '1');
+  assert.throws(() => verifyEvidenceBundle(dir, { ...identity, attempt: '2' }), /Wrong GitHub run identity/);
+});
+
 test('rejects a run receipt bound to a different commit', async t => {
   const dir = bundle(t), receipt = read(dir, 'run.json');
   receipt.commit = 'e'.repeat(40);

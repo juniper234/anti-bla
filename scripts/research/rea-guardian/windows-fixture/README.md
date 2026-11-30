@@ -55,10 +55,10 @@ A push to `qa/windows-fixed-tree` schedules the fixture cases in one GitHub-host
 
 The workflow log includes the build receipt, per-case observations and summary as Base64 records. A reviewer can decode each record and check it against the run ID, attempt and commit shown in the same log. If the run loses its log or a case lacks its final observation, that case stays unknown. The workflow does not tag a release.
 
-After the Windows job ends, a separate Linux job downloads its receipts. It compares the five C# source hashes with its own checkout, verifies the run identity and replays the transcripts against their case-specific challenges and stream hashes. The evidence archive is retained for 30 days. To reproduce its checks from the same commit, extract the archive and run:
+After the Windows job ends, a separate Linux job downloads its receipts. It compares the five C# source hashes with its own checkout, verifies the run identity and replays the transcripts against their case-specific challenges and stream hashes. Rerunning only the Linux job checks the archive from the original Windows attempt. A new Windows run publishes its own attempt number and archive. The evidence archive is retained for 30 days. To reproduce its checks from the same commit, extract the archive and pass the Windows attempt number:
 
 ```text
-node scripts/research/rea-guardian/windows-fixture/verify-evidence.mjs <directory> <run-id> <attempt> <commit>
+node scripts/research/rea-guardian/windows-fixture/verify-evidence.mjs <directory> <run-id> <windows-attempt> <commit>
 ```
 
 The [first live run](https://github.com/juniper234/anti-bla/actions/runs/46391432383) recorded all three cases on Windows Server 2022 image `20261123.376.1`. In the parent-exit case the witness observed the leaf still alive after its parent exited. In all three cases it observed the tree exit and the unrelated sentinel survive. The build and case receipts agreed on the fixture digest. The archive contains receipts and transcripts, so the executable digest is a value reported by the Windows producer.

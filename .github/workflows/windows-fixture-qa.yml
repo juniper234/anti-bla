@@ -11,6 +11,8 @@ jobs:
   fixed-tree:
     runs-on: windows-2022
     timeout-minutes: 10
+    outputs:
+      fixture_attempt: ${{ steps.fixture.outputs.attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -20,6 +22,7 @@ jobs:
           node-version: 24.22.1
           package-manager-cache: false
       - name: Verify runner and run fixed cases
+        id: fixture
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -37,6 +40,7 @@ jobs:
             throw 'Git could not verify a clean worktree.'
           }
           Write-Output "Run $env:GITHUB_RUN_ID attempt $env:GITHUB_RUN_ATTEMPT at $env:GITHUB_SHA on $env:ImageOS $env:ImageVersion"
+          "attempt=$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
           $root = Join-Path $env:RUNNER_TEMP "anti-bla-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Path $root | Out-Null
           $env:TEMP = $env:TMP = $root
@@ -88,6 +92,8 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      FIXTURE_ATTEMPT: ${{ needs.fixed-tree.outputs.fixture_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -98,13 +104,14 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: fixed-tree-${{ github.run_id }}-${{ github.run_attempt }}
+          name: fixed-tree-${{ github.run_id }}-${{ env.FIXTURE_ATTEMPT }}
           path: ${{ runner.temp }}/fixed-tree-evidence/
       - name: Test verifier and check this run
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "Verifier attempt $GITHUB_RUN_ATTEMPT checking Windows attempt $FIXTURE_ATTEMPT"
           node --test test/research/guardian-evidence-bundle.test.mjs
           node scripts/research/rea-guardian/windows-fixture/verify-evidence.mjs \
-            "$RUNNER_TEMP/fixed-tree-evidence" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA"
+            "$RUNNER_TEMP/fixed-tree-evidence" "$GITHUB_RUN_ID" "$FIXTURE_ATTEMPT" "$GITHUB_SHA"
