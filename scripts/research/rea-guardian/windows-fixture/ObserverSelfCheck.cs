@@ -23,7 +23,7 @@ namespace AntiBla.FixtureQualification
                     if (witness.Exited() || witness.WaitForExit(5)) throw new InvalidOperationException("Self reported as exited");
                     Expect<ArgumentOutOfRangeException>(delegate { witness.WaitForExit(-1); });
                     Expect<ArgumentOutOfRangeException>(delegate { witness.WaitForExit(120001); });
-                    Expect<InvalidOperationException>(delegate { ObservedProcess.Capture(self.Id, birth + 1).Dispose(); });
+                    Expect<ProcessCreationMismatchException>(delegate { ObservedProcess.Capture(self.Id, birth + 1).Dispose(); });
                     Expect<ArgumentOutOfRangeException>(delegate { ObservedProcess.Capture(0, birth).Dispose(); });
                     Expect<ArgumentOutOfRangeException>(delegate { ObservedProcess.Capture(self.Id, 0).Dispose(); });
                     witness.Dispose();

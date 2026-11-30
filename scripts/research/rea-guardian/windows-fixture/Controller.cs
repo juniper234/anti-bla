@@ -187,6 +187,27 @@ namespace AntiBla.FixtureQualification
             Event("guardian-watchdog-exited", ",\"exitCode\":" + guardian.ExitCode.ToString(Program.Invariant));
         }
 
+        private void CheckStaleLeafIdentity(int pid, ulong creation, ObservedProcess root, ObservedProcess leaf, ObservedProcess sentinel)
+        {
+            Require(creation > 1, "Cannot form a nonzero stale creation time");
+            ulong stale = creation - 1;
+            try
+            {
+                ObservedProcess.Capture(pid, stale).Dispose();
+            }
+            catch (ProcessCreationMismatchException error)
+            {
+                Require(error.ObservedCreationFileTime == creation, "Mismatch belongs to a different leaf");
+                Event("stale-leaf-identity-rejected", ",\"pid\":" + pid.ToString(Program.Invariant)
+                    + ",\"claimedCreationFileTime\":\"" + stale.ToString(Program.Invariant)
+                    + "\",\"observedCreationFileTime\":\"" + error.ObservedCreationFileTime.ToString(Program.Invariant) + "\"");
+                Require(!root.Exited() && !leaf.Exited() && !sentinel.Exited(), "A process exited during the identity check");
+                Event("tree-alive-after-rejection", "");
+                return;
+            }
+            throw new InvalidDataException("Observer accepted a stale leaf identity");
+        }
+
         private bool Exercise(Process guardian, Process sentinel, NamedPipeServerStream pipe,
             NamedPipeServerStream leafReady, NamedPipeServerStream sentinelReady)
         {
@@ -224,13 +245,16 @@ namespace AntiBla.FixtureQualification
                 ReadExact(pipe, identity);
                 int leafPid = BitConverter.ToInt32(identity, 0);
                 Require(leafPid != rootPid && leafPid != sentinel.Id && rootPid != sentinel.Id, "Fixture identities overlap");
-                using (var leaf = Capture("leaf", leafPid, BitConverter.ToUInt64(identity, 4)))
+                ulong leafCreation = BitConverter.ToUInt64(identity, 4);
+                using (var leaf = Capture("leaf", leafPid, leafCreation))
                 {
                     Ready(leafReady, leafPid, leaf);
                     Ready(sentinelReady, sentinel.Id, sentinelWitness);
                     Require(!root.Exited() && !leaf.Exited() && !sentinelWitness.Exited() && !guardian.HasExited,
                         "A fixture exited before the case");
                     Event("fixture-tree-ready", "");
+                    if (scenario == "stale-leaf-identity")
+                        CheckStaleLeafIdentity(leafPid, leafCreation, root, leaf, sentinelWitness);
                     if (scenario == "observer-loss")
                     {
                         leaf.Dispose();
@@ -317,7 +341,7 @@ namespace AntiBla.FixtureQualification
         {
             if (scenario != "close" && scenario != "parent-exit" && scenario != "guardian-death" &&
                 scenario != "observer-loss" && scenario != "cancel-before-leaf" && scenario != "blocked-input" &&
-                scenario != "repeat-close" && scenario != "cancel-after-ready") return 2;
+                scenario != "repeat-close" && scenario != "cancel-after-ready" && scenario != "stale-leaf-identity") return 2;
             var controller = new Controller(scenario, runId);
             // Keep the backstop active during failure reporting as well as cleanup.
             using (new Timer(delegate { Environment.Exit(3); }, null, controller.deadlineMs + 10000L, Timeout.Infinite))

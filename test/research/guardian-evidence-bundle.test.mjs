@@ -7,7 +7,7 @@ import path from 'node:path';
 import { verifyEvidenceBundle } from '../../scripts/research/rea-guardian/windows-fixture/verify-evidence.mjs';
 
 const identity = Object.freeze({ runId: '123', attempt: '1', commit: 'a'.repeat(40) });
-const scenarios = ['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'cancel-after-ready', 'blocked-input', 'repeat-close', 'observer-loss'];
+const scenarios = ['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'cancel-after-ready', 'blocked-input', 'repeat-close', 'stale-leaf-identity', 'observer-loss'];
 const sources = ['Guardian.cs', 'Observer.cs', 'Controller.cs', 'Program.cs', 'ObserverSelfCheck.cs'];
 const fixtureSha256 = 'b'.repeat(64);
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -22,6 +22,7 @@ function transcript(scenario, challenge) {
     : ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
     ...(scenario === 'parent-exit' ? ['root-exited-leaf-alive'] : []),
     ...(scenario === 'observer-loss' ? ['leaf-witness-disposed'] : []),
+    ...(scenario === 'stale-leaf-identity' ? ['stale-leaf-identity-rejected', 'tree-alive-after-rejection'] : []),
     ...(scenario === 'blocked-input' ? ['partial-close-read', 'guardian-watchdog-exited']
       : [scenario === 'guardian-death' ? 'terminating-guardian' : 'requesting-close']),
     ...(scenario === 'observer-loss' ? ['root-exited-leaf-unobservable-sentinel-alive', 'fixture-case-unknown']
@@ -39,7 +40,9 @@ function transcript(scenario, challenge) {
   const rows = events.map((event, index) => ({ run: challenge, case: scenario, event,
     elapsedMs: scenario === 'blocked-input' ? blockedTimes[index] : index * 2,
     ...(['root-alive', 'sentinel-alive', 'leaf-alive'].includes(event)
-      ? { pid: [111, 222, 333][index], creationFileTime: String(10000000 + index) } : {}),
+      ? { pid: [111, 222, 333][index], creationFileTime: String(134405130983161840n + BigInt(index)) } : {}),
+    ...(event === 'stale-leaf-identity-rejected'
+      ? { pid: 333, claimedCreationFileTime: '134405130983161841', observedCreationFileTime: '134405130983161842' } : {}),
     ...(event === 'ready-job-accounted' ? { totalProcesses: 3, activeProcesses: 3 } : {}),
     ...(event === 'cancelled-job-accounted' ? { totalProcesses: scenario === 'cancel-after-ready' ? 3 : 1, activeProcesses: 0 } : {}),
     ...(event === 'guardian-watchdog-exited' ? { exitCode: 124 } : {}),
@@ -75,7 +78,7 @@ function bundle(t) {
 test('accepts a complete synthetic fixture-only bundle', async t => {
   const result = await verifyEvidenceBundle(bundle(t), identity);
   assert.ok(Array.isArray(result.cases));
-  assert.equal(result.cases.length, 8);
+  assert.equal(result.cases.length, 9);
   assert.equal(result.cases.at(-1).result, 'unknown');
 });
 
@@ -83,7 +86,29 @@ test('accepts a CRLF run receipt as written on Windows', async t => {
   const dir = bundle(t), file = path.join(dir, 'run.json');
   writeFileSync(file, readFileSync(file, 'utf8').replaceAll('\n', '\r\n'));
   const result = await verifyEvidenceBundle(dir, identity);
-  assert.equal(result.cases.length, 8);
+  assert.equal(result.cases.length, 9);
+});
+
+test('a stale identity refusal must match the live leaf and its exact Windows creation time', t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  const trial = receipt.cases.find(row => row.scenario === 'stale-leaf-identity');
+  const file = path.join(dir, trial.scenario + '.jsonl'), original = readFileSync(file, 'utf8');
+  for (const [event, update] of [
+    ['stale-leaf-identity-rejected', { pid: 222 }],
+    ['stale-leaf-identity-rejected', { observedCreationFileTime: '134405130983161841' }],
+    ['stale-leaf-identity-rejected', { claimedCreationFileTime: '134405130983161842' }],
+    ['stale-leaf-identity-rejected', { claimedCreationFileTime: '0134405130983161841' }],
+    ['stale-leaf-identity-rejected', { event: 'fixture-case-unknown' }],
+    ['tree-alive-after-rejection', { event: 'requesting-close' }]
+  ]) {
+    const rows = original.trimEnd().split('\r\n').map(line => JSON.parse(line));
+    Object.assign(rows.find(row => row.event === event), update);
+    const changed = rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n';
+    writeFileSync(file, changed);
+    trial.stdoutSha256 = sha256(changed);
+    save(dir, 'cases.json', receipt);
+    assert.throws(() => verifyEvidenceBundle(dir, identity));
+  }
 });
 
 test('cancellation after readiness requires a witnessed tree and unchanged cumulative Job membership', t => {

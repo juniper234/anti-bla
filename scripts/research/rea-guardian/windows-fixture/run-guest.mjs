@@ -27,7 +27,7 @@ function run() {
     if (policy.error || policy.status !== 0) throw new Error('Hosted fixture firewall preflight failed.');
   }
   const options = { env, windowsHide: true, shell: false, maxBuffer: 16384, cwd: parent };
-  const cases = ['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'cancel-after-ready', 'blocked-input', 'repeat-close', 'observer-loss']
+  const cases = ['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'cancel-after-ready', 'blocked-input', 'repeat-close', 'stale-leaf-identity', 'observer-loss']
     .map(scenario => ({ scenario, result: 'not-run' }));
   const summary = { scope: 'fixed-fixture-only', fixtureSha256: receipt.fixtureSha256, cases,
     providerAdmitted: false, isolationQualified: false, evidenceDirectory: parent };

@@ -5,6 +5,14 @@ using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace AntiBla.FixtureQualification {
+    internal sealed class ProcessCreationMismatchException : InvalidOperationException {
+        internal readonly ulong ObservedCreationFileTime;
+
+        internal ProcessCreationMismatchException(ulong observedCreationFileTime) : base("Process creation time mismatch") {
+            ObservedCreationFileTime = observedCreationFileTime;
+        }
+    }
+
     // A read-only handle to one exact process instance, never a job or a kill capability.
     internal sealed class ObservedProcess : IDisposable {
         private const uint Synchronize = 0x00100000;
@@ -75,7 +83,7 @@ namespace AntiBla.FixtureQualification {
                 FileTime creation, exit, kernel, user;
                 if (!GetProcessTimes(process, out creation, out exit, out kernel, out user))
                     throw new Win32Exception(Marshal.GetLastWin32Error(), "GetProcessTimes");
-                if (creation.Value != expectedCreationFileTime) throw new InvalidOperationException("Process creation time mismatch");
+                if (creation.Value != expectedCreationFileTime) throw new ProcessCreationMismatchException(creation.Value);
                 // Both names come from Windows process handles; the path is an image
                 // observation, not a cryptographic identity or an execution guarantee.
                 if (!String.Equals(ImageName(process, false), ImageName(process, true), StringComparison.Ordinal))

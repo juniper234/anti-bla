@@ -3,9 +3,10 @@ import { fileURLToPath } from 'node:url';
 
 const MAX_BYTES = 16384;
 const maxFileTime = (1n << 64n) - 1n;
-const scenarios = new Set(['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'cancel-after-ready', 'blocked-input', 'repeat-close', 'observer-loss']);
+const scenarios = new Set(['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'cancel-after-ready', 'blocked-input', 'repeat-close', 'stale-leaf-identity', 'observer-loss']);
 const actionsAfterReadiness = {
   close: ['requesting-close'],
+  'stale-leaf-identity': ['stale-leaf-identity-rejected', 'tree-alive-after-rejection', 'requesting-close'],
   'cancel-after-ready': ['ready-job-accounted', 'requesting-cancel', 'cancelled-job-accounted'],
   'parent-exit': ['root-exited-leaf-alive', 'requesting-close'],
   'guardian-death': ['terminating-guardian'],
@@ -84,7 +85,7 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
       : ['tree-exited-sentinel-alive', 'fixture-case-observed'])];
   if (lines.length !== expected.length) fail('incomplete or repeated rows');
   let runId, elapsed = -1;
-  let closeNonce, closeReceipt, readyJobTotal;
+  let closeNonce, closeReceipt, readyJobTotal, leafIdentity;
   let deadlineMs = expectedScenario === 'blocked-input' ? 45000 : 15000;
   const pids = new Set();
   for (let i = 0; i < lines.length; i++) {
@@ -92,6 +93,12 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
     const processIdentity = i < (startupCancellation ? 2 : 3);
     const required = ['run', 'case', 'event', 'elapsedMs'];
     if (processIdentity) required.push('pid', 'creationFileTime');
+    if (expected[i] === 'stale-leaf-identity-rejected') {
+      required.push('pid', 'claimedCreationFileTime', 'observedCreationFileTime');
+      const creation = BigInt(leafIdentity.creationFileTime);
+      if (row.pid !== leafIdentity.pid || row.observedCreationFileTime !== leafIdentity.creationFileTime ||
+          creation <= 1n || row.claimedCreationFileTime !== String(creation - 1n)) fail('stale leaf identity');
+    }
     if (expectedScenario === 'repeat-close' && expected[i].endsWith('-request')) {
       required.push('requestNonce');
       if (!/^[0-9a-f]{32}$/.test(row.requestNonce) || row.requestNonce === closeNonce) fail('invalid or reused close nonce');
@@ -133,6 +140,7 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
       pids.add(row.pid);
       if (typeof row.creationFileTime !== 'string' || !/^[1-9][0-9]{0,19}$/.test(row.creationFileTime) ||
           BigInt(row.creationFileTime) > maxFileTime) fail('creation FILETIME');
+      if (row.event === 'leaf-alive') leafIdentity = row;
     }
   }
   if (expectedRunId !== undefined && runId !== expectedRunId) fail('transcript belongs to another invocation');
