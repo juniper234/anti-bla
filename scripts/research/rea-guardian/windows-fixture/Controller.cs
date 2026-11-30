@@ -148,6 +148,19 @@ namespace AntiBla.FixtureQualification
             return reply[2];
         }
 
+        private uint RecordJobCounts(string reply, string header, string eventName, out uint active)
+        {
+            string[] counts = reply.Split(' ');
+            Require(counts.Length == 3 && counts[0] == header, "Unexpected Job accounting reply");
+            uint total;
+            if (!uint.TryParse(counts[1], NumberStyles.None, Program.Invariant, out total) ||
+                !uint.TryParse(counts[2], NumberStyles.None, Program.Invariant, out active))
+                throw new InvalidDataException("Invalid Job accounting counts");
+            Event(eventName, ",\"totalProcesses\":" + total.ToString(Program.Invariant) +
+                ",\"activeProcesses\":" + active.ToString(Program.Invariant));
+            return total;
+        }
+
         private void ObserveRepeatedClose(Process guardian, ObservedProcess root, ObservedProcess leaf, ObservedProcess sentinel)
         {
             string first = RequestCloseReceipt(guardian, "first");
@@ -198,14 +211,8 @@ namespace AntiBla.FixtureQualification
                     Require(rootPid != sentinel.Id && !root.Exited() && !sentinelWitness.Exited() && !guardian.HasExited,
                         "Missing live fixture participants at startup");
                     Event("root-awaiting-leaf-permission", "");
-                    string[] counts = RequestCleanup(guardian, true).Split(' ');
-                    uint total, active;
-                    Require(counts.Length == 3 && counts[0] == "CANCELLED", "Missing cancellation receipt");
-                    if (!uint.TryParse(counts[1], NumberStyles.None, Program.Invariant, out total) ||
-                        !uint.TryParse(counts[2], NumberStyles.None, Program.Invariant, out active))
-                        throw new InvalidDataException("Invalid cancellation counts");
-                    Event("cancelled-job-accounted", ",\"totalProcesses\":" + total.ToString(Program.Invariant) +
-                        ",\"activeProcesses\":" + active.ToString(Program.Invariant));
+                    uint active;
+                    uint total = RecordJobCounts(RequestCleanup(guardian, true), "CANCELLED", "cancelled-job-accounted", out active);
                     Require(total == 1 && active == 0, "Startup cancellation admitted other work or left the Job occupied");
                     Require(root.WaitForExit(Remaining()) && !sentinelWitness.Exited(), "Startup cleanup observation failed");
                     Event("root-exited-sentinel-alive", "");
@@ -238,7 +245,17 @@ namespace AntiBla.FixtureQualification
                         Require(root.WaitForExit(Remaining()) && !leaf.Exited(), "Leaf must outlive parent");
                         Event("root-exited-leaf-alive", "");
                     }
-                    if (scenario == "repeat-close")
+                    if (scenario == "cancel-after-ready")
+                    {
+                        uint active;
+                        uint before = RecordJobCounts(ExchangeCleanupRequest(guardian, "STATUS"), "STATUS",
+                            "ready-job-accounted", out active);
+                        Require(active >= 2 && before >= active && !root.Exited() && !leaf.Exited() && !sentinelWitness.Exited(),
+                            "Missing ready processes before cancellation");
+                        uint after = RecordJobCounts(RequestCleanup(guardian, true), "CANCELLED", "cancelled-job-accounted", out active);
+                        Require(after == before && active == 0, "Job gained a member or remained occupied during cancellation");
+                    }
+                    else if (scenario == "repeat-close")
                     {
                         ObserveRepeatedClose(guardian, root, leaf, sentinelWitness);
                     }
@@ -300,7 +317,7 @@ namespace AntiBla.FixtureQualification
         {
             if (scenario != "close" && scenario != "parent-exit" && scenario != "guardian-death" &&
                 scenario != "observer-loss" && scenario != "cancel-before-leaf" && scenario != "blocked-input" &&
-                scenario != "repeat-close") return 2;
+                scenario != "repeat-close" && scenario != "cancel-after-ready") return 2;
             var controller = new Controller(scenario, runId);
             // Keep the backstop active during failure reporting as well as cleanup.
             using (new Timer(delegate { Environment.Exit(3); }, null, controller.deadlineMs + 10000L, Timeout.Infinite))

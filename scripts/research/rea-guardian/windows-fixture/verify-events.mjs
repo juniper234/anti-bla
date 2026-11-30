@@ -3,9 +3,10 @@ import { fileURLToPath } from 'node:url';
 
 const MAX_BYTES = 16384;
 const maxFileTime = (1n << 64n) - 1n;
-const scenarios = new Set(['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'blocked-input', 'repeat-close', 'observer-loss']);
+const scenarios = new Set(['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'cancel-after-ready', 'blocked-input', 'repeat-close', 'observer-loss']);
 const actionsAfterReadiness = {
   close: ['requesting-close'],
+  'cancel-after-ready': ['ready-job-accounted', 'requesting-cancel', 'cancelled-job-accounted'],
   'parent-exit': ['root-exited-leaf-alive', 'requesting-close'],
   'guardian-death': ['terminating-guardian'],
   'observer-loss': ['leaf-witness-disposed', 'requesting-close'],
@@ -83,7 +84,7 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
       : ['tree-exited-sentinel-alive', 'fixture-case-observed'])];
   if (lines.length !== expected.length) fail('incomplete or repeated rows');
   let runId, elapsed = -1;
-  let closeNonce, closeReceipt;
+  let closeNonce, closeReceipt, readyJobTotal;
   let deadlineMs = expectedScenario === 'blocked-input' ? 45000 : 15000;
   const pids = new Set();
   for (let i = 0; i < lines.length; i++) {
@@ -103,9 +104,19 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
       closeReceipt = row.receiptId;
     }
     if (expected[i] === 'guardian-watchdog-exited') required.push('exitCode');
+    if (expected[i] === 'ready-job-accounted') {
+      required.push('totalProcesses', 'activeProcesses');
+      if (!Number.isInteger(row.activeProcesses) || !Number.isInteger(row.totalProcesses) ||
+          row.activeProcesses < 2 || row.totalProcesses < row.activeProcesses || row.totalProcesses > 0xffffffff) {
+        fail('ready Job counts');
+      }
+      readyJobTotal = row.totalProcesses;
+    }
     if (expected[i] === 'cancelled-job-accounted') {
       required.push('totalProcesses', 'activeProcesses');
-      if (row.totalProcesses !== 1 || row.activeProcesses !== 0) fail('startup cancellation Job counts');
+      if (row.totalProcesses !== (startupCancellation ? 1 : readyJobTotal) || row.activeProcesses !== 0) {
+        fail('cancellation Job counts');
+      }
     }
     if (Object.keys(row).length !== required.length || required.some(key => !Object.hasOwn(row, key))) fail('incorrect fields');
     if (typeof row.run !== 'string' || !/^[a-f0-9]{32}$/.test(row.run)) fail('invalid run');

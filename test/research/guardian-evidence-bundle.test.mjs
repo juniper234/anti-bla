@@ -7,7 +7,7 @@ import path from 'node:path';
 import { verifyEvidenceBundle } from '../../scripts/research/rea-guardian/windows-fixture/verify-evidence.mjs';
 
 const identity = Object.freeze({ runId: '123', attempt: '1', commit: 'a'.repeat(40) });
-const scenarios = ['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'blocked-input', 'repeat-close', 'observer-loss'];
+const scenarios = ['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'cancel-after-ready', 'blocked-input', 'repeat-close', 'observer-loss'];
 const sources = ['Guardian.cs', 'Observer.cs', 'Controller.cs', 'Program.cs', 'ObserverSelfCheck.cs'];
 const fixtureSha256 = 'b'.repeat(64);
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -31,12 +31,17 @@ function transcript(scenario, challenge) {
       'first-close-receipt', 'tree-exited-before-repeat', 'second-close-request', 'second-close-receipt',
       'tree-exited-sentinel-alive', 'fixture-case-observed'];
   }
+  if (scenario === 'cancel-after-ready') {
+    events = ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready', 'ready-job-accounted',
+      'requesting-cancel', 'cancelled-job-accounted', 'tree-exited-sentinel-alive', 'fixture-case-observed'];
+  }
   const blockedTimes = [10, 20, 30, 40, 50, 30050, 30060, 30070];
   const rows = events.map((event, index) => ({ run: challenge, case: scenario, event,
     elapsedMs: scenario === 'blocked-input' ? blockedTimes[index] : index * 2,
     ...(['root-alive', 'sentinel-alive', 'leaf-alive'].includes(event)
       ? { pid: [111, 222, 333][index], creationFileTime: String(10000000 + index) } : {}),
-    ...(event === 'cancelled-job-accounted' ? { totalProcesses: 1, activeProcesses: 0 } : {}),
+    ...(event === 'ready-job-accounted' ? { totalProcesses: 3, activeProcesses: 3 } : {}),
+    ...(event === 'cancelled-job-accounted' ? { totalProcesses: scenario === 'cancel-after-ready' ? 3 : 1, activeProcesses: 0 } : {}),
     ...(event === 'guardian-watchdog-exited' ? { exitCode: 124 } : {}),
     ...(event.startsWith('first-close-') ? { requestNonce: 'a'.repeat(32) } : {}),
     ...(event.startsWith('second-close-') ? { requestNonce: 'b'.repeat(32) } : {}),
@@ -70,7 +75,7 @@ function bundle(t) {
 test('accepts a complete synthetic fixture-only bundle', async t => {
   const result = await verifyEvidenceBundle(bundle(t), identity);
   assert.ok(Array.isArray(result.cases));
-  assert.equal(result.cases.length, 7);
+  assert.equal(result.cases.length, 8);
   assert.equal(result.cases.at(-1).result, 'unknown');
 });
 
@@ -78,7 +83,29 @@ test('accepts a CRLF run receipt as written on Windows', async t => {
   const dir = bundle(t), file = path.join(dir, 'run.json');
   writeFileSync(file, readFileSync(file, 'utf8').replaceAll('\n', '\r\n'));
   const result = await verifyEvidenceBundle(dir, identity);
-  assert.equal(result.cases.length, 7);
+  assert.equal(result.cases.length, 8);
+});
+
+test('cancellation after readiness requires a witnessed tree and unchanged cumulative Job membership', t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  const trial = receipt.cases.find(row => row.scenario === 'cancel-after-ready');
+  const file = path.join(dir, trial.scenario + '.jsonl'), original = readFileSync(file, 'utf8');
+  for (const [event, updates] of [
+    ['fixture-tree-ready', { event: 'root-awaiting-leaf-permission' }],
+    ['ready-job-accounted', { activeProcesses: 1 }], ['ready-job-accounted', { totalProcesses: 2 }],
+    ['ready-job-accounted', { activeProcesses: '3' }], ['ready-job-accounted', { totalProcesses: 4294967296 }],
+    ['requesting-cancel', { event: 'requesting-close' }], ['cancelled-job-accounted', { totalProcesses: 4 }],
+    ['cancelled-job-accounted', { totalProcesses: 2 }], ['cancelled-job-accounted', { activeProcesses: 1 }],
+    ['tree-exited-sentinel-alive', { event: 'root-exited-sentinel-alive' }]
+  ]) {
+    const rows = original.trimEnd().split('\r\n').map(line => JSON.parse(line));
+    Object.assign(rows.find(row => row.event === event), updates);
+    const changed = rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n';
+    writeFileSync(file, changed);
+    trial.stdoutSha256 = sha256(changed);
+    save(dir, 'cases.json', receipt);
+    assert.throws(() => verifyEvidenceBundle(dir, identity));
+  }
 });
 
 test('repeated close requires two matched replies around an observed cleanup', t => {

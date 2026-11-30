@@ -186,7 +186,7 @@ namespace AntiBla.FixtureQualification
                 next = input.ReadByte();
             }
             if (next == '\r') next = input.ReadByte();
-            Require(next == '\n' && (request == "CLOSE" || request == "CANCEL"));
+            Require(next == '\n' && (request == "CLOSE" || request == "CANCEL" || request == "STATUS"));
             return request;
         }
         private static void WriteProtocolLine(Stream output, string line)
@@ -296,6 +296,19 @@ namespace AntiBla.FixtureQualification
                 Stream input = Console.OpenStandardInput();
                 string nonce;
                 string request = ReadCleanupRequest(input, output, confirmPrefix, out nonce);
+                if (request == "STATUS")
+                {
+                    // Snapshot this Job while the ready tree is still waiting. The
+                    // controller must send CANCEL before any cleanup takes place.
+                    stage = "pre-cancel-accounting";
+                    Accounting beforeCancel;
+                    uint bytes = (uint)Marshal.SizeOf(typeof(Accounting));
+                    Require(QueryAccounting(job, JobAccounting, out beforeCancel, bytes, out returned) && returned == bytes);
+                    WriteProtocolLine(output, String.Format(CultureInfo.InvariantCulture,
+                        "STATUS {0} {1}", beforeCancel.TotalProcesses, beforeCancel.ActiveProcesses));
+                    request = ReadCleanupRequest(input, output, false, out nonce);
+                    Require(request == "CANCEL");
+                }
 
                 // Only an explicit CLOSE may produce CLOSED. Job membership,
                 // root-handle signal, empty accounting and handle closure are
