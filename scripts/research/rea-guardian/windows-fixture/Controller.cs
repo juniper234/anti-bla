@@ -83,13 +83,18 @@ namespace AntiBla.FixtureQualification
             throw new InvalidDataException("Oversized guardian record");
         }
 
+        private static string IdentityFields(int pid, ulong creation)
+        {
+            return ",\"pid\":" + pid.ToString(Program.Invariant)
+                + ",\"creationFileTime\":\"" + creation.ToString(Program.Invariant) + "\"";
+        }
+
         private ObservedProcess Capture(string role, int pid, ulong creation)
         {
             var observed = ObservedProcess.Capture(pid, creation);
             try
             {
-                Event(role + "-alive", ",\"pid\":" + pid.ToString(Program.Invariant)
-                    + ",\"creationFileTime\":\"" + creation.ToString(Program.Invariant) + "\"");
+                Event(role + "-alive", IdentityFields(pid, creation));
                 return observed;
             }
             catch { observed.Dispose(); throw; }
@@ -228,6 +233,25 @@ namespace AntiBla.FixtureQualification
             throw new InvalidDataException("Observer accepted a stale leaf identity");
         }
 
+        private void ObserveGuardianDeath(Process guardian, ObservedProcess root, ObservedProcess leaf, ObservedProcess sentinel)
+        {
+            const uint injectedCode = 47;
+            using (var witness = Capture("guardian", guardian.Id, Program.Creation(guardian)))
+            {
+                Require(!root.Exited() && !leaf.Exited() && !sentinel.Exited() && !witness.Exited(),
+                    "Missing live participants before guardian termination");
+                Event("terminating-guardian", "");
+                StopDirect(guardian, injectedCode);
+                Require(witness.WaitForExit(Remaining()), "Guardian exit unobserved");
+                uint observedCode = witness.ExitCode();
+                uint controllerCode = unchecked((uint)guardian.ExitCode);
+                Event("guardian-exited", IdentityFields(guardian.Id, Program.Creation(guardian))
+                    + ",\"exitCode\":" + observedCode.ToString(Program.Invariant)
+                    + ",\"controllerExitCode\":" + controllerCode.ToString(Program.Invariant));
+                Require(observedCode == injectedCode && controllerCode == injectedCode, "Guardian termination cause ambiguous");
+            }
+        }
+
         private bool Exercise(Process guardian, Process sentinel, NamedPipeServerStream pipe,
             NamedPipeServerStream leafReady, NamedPipeServerStream sentinelReady)
         {
@@ -313,9 +337,7 @@ namespace AntiBla.FixtureQualification
                     }
                     else if (scenario == "guardian-death")
                     {
-                        Event("terminating-guardian", "");
-                        StopDirect(guardian, 47);
-                        Require(guardian.ExitCode == 47, "Guardian termination cause ambiguous");
+                        ObserveGuardianDeath(guardian, root, leaf, sentinelWitness);
                     }
                     else
                     {

@@ -9,7 +9,7 @@ const actionsAfterReadiness = {
   'stale-leaf-identity': ['stale-leaf-identity-rejected', 'tree-alive-after-rejection', 'requesting-close'],
   'cancel-after-ready': ['ready-job-accounted', 'ready-job-members', 'requesting-cancel', 'cancelled-job-accounted'],
   'parent-exit': ['root-exit-acknowledged', 'root-exited-leaf-alive', 'requesting-close'],
-  'guardian-death': ['terminating-guardian'],
+  'guardian-death': ['guardian-alive', 'terminating-guardian', 'guardian-exited'],
   'observer-loss': ['leaf-witness-disposed', 'requesting-close'],
   'blocked-input': ['partial-close-read', 'guardian-watchdog-exited'],
   'repeat-close': ['first-close-request', 'first-close-receipt', 'tree-exited-before-repeat', 'second-close-request', 'second-close-receipt']
@@ -85,13 +85,13 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
       : ['tree-exited-sentinel-alive', 'fixture-case-observed'])];
   if (lines.length !== expected.length) fail('incomplete or repeated rows');
   let runId, elapsed = -1;
-  let closeNonce, closeReceipt, readyJobTotal, readyJobActive, leafIdentity;
+  let closeNonce, closeReceipt, readyJobTotal, readyJobActive, leafIdentity, guardianIdentity;
   let deadlineMs = expectedScenario === 'blocked-input' ? 45000 : 15000;
   const roleByPid = new Map();
   const processKeys = [];
   for (let i = 0; i < lines.length; i++) {
     const row = parseRow(lines[i]);
-    const processIdentity = i < (startupCancellation ? 2 : 3);
+    const processIdentity = i < (startupCancellation ? 2 : 3) || expected[i] === 'guardian-alive';
     const required = ['run', 'case', 'event', 'elapsedMs'];
     if (processIdentity) required.push('pid', 'creationFileTime');
     if (expected[i] === 'stale-leaf-identity-rejected') {
@@ -112,6 +112,11 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
       closeReceipt = row.receiptId;
     }
     if (expected[i] === 'guardian-watchdog-exited') required.push('exitCode');
+    if (expected[i] === 'guardian-exited') {
+      required.push('pid', 'creationFileTime', 'exitCode', 'controllerExitCode');
+      if (row.pid !== guardianIdentity.pid || row.creationFileTime !== guardianIdentity.creationFileTime ||
+          row.exitCode !== 47 || row.controllerExitCode !== 47) fail('guardian termination evidence');
+    }
     if (expected[i] === 'root-exited-leaf-alive') {
       required.push('exitCode');
       if (row.exitCode !== 23) fail('cooperative root exit code');
@@ -165,6 +170,7 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
         processKeys.push(key);
       }
       if (row.event === 'leaf-alive') leafIdentity = row;
+      if (row.event === 'guardian-alive') guardianIdentity = row;
     }
   }
   if (expectedRunId !== undefined && runId !== expectedRunId) fail('transcript belongs to another invocation');

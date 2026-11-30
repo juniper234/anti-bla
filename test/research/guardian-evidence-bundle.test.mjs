@@ -24,7 +24,7 @@ function transcript(scenario, challenge) {
     ...(scenario === 'observer-loss' ? ['leaf-witness-disposed'] : []),
     ...(scenario === 'stale-leaf-identity' ? ['stale-leaf-identity-rejected', 'tree-alive-after-rejection'] : []),
     ...(scenario === 'blocked-input' ? ['partial-close-read', 'guardian-watchdog-exited']
-      : [scenario === 'guardian-death' ? 'terminating-guardian' : 'requesting-close']),
+      : scenario === 'guardian-death' ? ['guardian-alive', 'terminating-guardian', 'guardian-exited'] : ['requesting-close']),
     ...(scenario === 'observer-loss' ? ['root-exited-leaf-unobservable-sentinel-alive', 'fixture-case-unknown']
       : ['tree-exited-sentinel-alive', 'fixture-case-observed'])];
   if (scenario === 'repeat-close') {
@@ -49,6 +49,8 @@ function transcript(scenario, challenge) {
     ...(event === 'ready-job-members' ? { memberPids: '111,333,444' } : {}),
     ...(event === 'cancelled-job-accounted' ? { totalProcesses: scenario === 'cancel-after-ready' ? 3 : 1, activeProcesses: 0 } : {}),
     ...(event === 'guardian-watchdog-exited' ? { exitCode: 124 } : {}),
+    ...(['guardian-alive', 'guardian-exited'].includes(event) ? { pid: 444, creationFileTime: String(firstCreation + 3n) } : {}),
+    ...(event === 'guardian-exited' ? { exitCode: 47, controllerExitCode: 47 } : {}),
     ...(event === 'root-exited-leaf-alive' ? { exitCode: 23 } : {}),
     ...(event.startsWith('first-close-') ? { requestNonce: 'a'.repeat(32) } : {}),
     ...(event.startsWith('second-close-') ? { requestNonce: 'b'.repeat(32) } : {}),
@@ -95,6 +97,25 @@ test('parent exit requires both the pipe acknowledgment and the witnessed cooper
     let rows = original.trimEnd().split('\r\n').map(line => JSON.parse(line));
     if (!acknowledged) rows = rows.filter(row => row.event !== 'root-exit-acknowledged');
     rows.find(row => row.event === 'root-exited-leaf-alive').exitCode = exitCode;
+    const changed = rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n';
+    writeFileSync(file, changed);
+    trial.stdoutSha256 = sha256(changed);
+    save(dir, 'cases.json', receipt);
+    assert.throws(() => verifyEvidenceBundle(dir, identity), /Invalid fixture events/);
+  }
+});
+
+test('guardian death requires matching identity and exit status from the controller and witness', t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  const trial = receipt.cases.find(row => row.scenario === 'guardian-death');
+  const file = path.join(dir, trial.scenario + '.jsonl'), original = readFileSync(file, 'utf8');
+  const guardian = original.trimEnd().split('\r\n').map(line => JSON.parse(line)).find(row => row.event === 'guardian-alive');
+  for (const update of [null, { pid: 111 }, { creationFileTime: String(BigInt(guardian.creationFileTime) - 1n) },
+    { exitCode: 0, controllerExitCode: 0 }, { exitCode: 124 }, { controllerExitCode: 48 },
+    { controllerExitCode: undefined }, { exitCode: '47' }]) {
+    let rows = original.trimEnd().split('\r\n').map(line => JSON.parse(line));
+    if (update === null) rows = rows.filter(row => !['guardian-alive', 'guardian-exited'].includes(row.event));
+    else Object.assign(rows.find(row => row.event === 'guardian-exited'), update);
     const changed = rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n';
     writeFileSync(file, changed);
     trial.stdoutSha256 = sha256(changed);
