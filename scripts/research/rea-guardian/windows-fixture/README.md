@@ -1,0 +1,50 @@
+# Windows process-tree fixture
+
+This research harness asks whether an independently observed, fixed process tree exits when its guardian closes an original Windows Job or dies. The tested executable can start only its own fixture roles. The product has no entry point into this directory.
+
+## Local build and observer checks
+
+From the repository root on 64-bit Windows, use an existing, owned output directory. The build creates a unique subdirectory, records compiler, source and image hashes in `build.json`, and compiles with warnings treated as errors.
+
+```powershell
+node scripts/research/rea-guardian/windows-fixture/build-fixture.mjs "$env:TEMP" --check-observer
+node --test test/research/guardian-fixture-events.test.mjs
+```
+
+The observer check is a separate executable compiled from `Observer.cs` and `ObserverSelfCheck.cs`. It tests its own live process handle, identity mismatch, invalid timeouts and disposal. The event tests exercise synthetic transcripts. Neither operation starts the process tree.
+
+## Ownership and observation
+
+| Participant | Holds or observes | Behavior on loss |
+| --- | --- | --- |
+| Guardian | Sole handle to an unnamed, non-inheritable Job. Creates the fixed root suspended inside that Job and verifies membership before resume. | A normal close requests termination, waits on its root handle, checks empty Job accounting and closes its handles. Windows applies kill-on-close on the last Job handle. |
+| Root | Original handle to the leaf it starts. Reports its leaf's PID and creation FILETIME through a per-run pipe. | Can be asked to exit while its leaf remains alive. |
+| Independently implemented observer, in the controller | Retained query/synchronize process handles for root, leaf and sentinel. Confirms PID, creation FILETIME and image path before observing liveness. Holds zero Job handles. | Loss of this observer makes the case inconclusive. |
+| Controller | Original handles for its guardian and unrelated sentinel. Checks the named-pipe peer PID for each readiness report. | The outer environment controller owns teardown if this process fails. The guardian also has a 30-second local watchdog. |
+| Outer runner | Chooses a fresh challenge for each case, launches the freshly compiled controller, retains bounded output and validates the case result. | A missing or malformed result is recorded as unknown. The approved guest operator retains responsibility for disposal. |
+
+The sentinel and leaf reach their managed waiting code before cleanup starts. Their 90-second fallback lifetime exceeds the 15-second success window. The observer must see both expected exits and a surviving sentinel. A process path and timestamps corroborate which process instance was observed. An independently protected build directory is still necessary for image integrity. [Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [Pipe peer identity](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getnamedpipeclientprocessid)
+
+## Live exercise in an independently verified disposable guest
+
+Use an isolated Windows x64 environment with a trusted executable namespace and independently controlled teardown. Verify the guest, filesystem, credentials and network boundaries outside the fixture. The command-line flag records operator intent only. Keep a host-side record of the image, source revision, test output and guest disposition. A lost guest or missing final evidence makes the affected case unknown.
+
+```powershell
+node scripts/research/rea-guardian/windows-fixture/run-guest.mjs --in-disposable-guest
+```
+
+The runner compiles the fixed sources in a fresh directory, launches each case with a minimal environment, and prints the location of its local evidence. Each case has its own challenge, stdout, stderr and result record. It stops at the first inconclusive case and exits 2. Exit 0 means these three fixture cases were observed.
+
+| Case | Action | Required observation |
+| --- | --- | --- |
+| `close` | Send the exact close request after readiness. | Guardian acknowledges close and exits successfully. Both tree processes exit. Sentinel survives. |
+| `parent-exit` | Ask the root to acknowledge and exit first. | Leaf is independently observed alive after root exit, then exits after Job cleanup. Sentinel survives. |
+| `guardian-death` | Terminate only the controller's original guardian process handle. | Guardian exits with the injected code. Both tree processes exit and sentinel survives without an observer keeping the Job open. |
+
+The current matrix covers a benign fixture in one Windows environment. Production REA admission still needs loaded-image and entrypoint binding, independent environment qualification, controller or witness loss, cancellation during startup, blocked I/O, and genuine two-pin provider tests. A serialized transcript cannot authorize a provider or a benchmark result.
+
+## GitHub-hosted fixture QA
+
+A push to `qa/windows-fixed-tree` schedules the three cases in one GitHub-hosted Windows x64 VM with a ten-minute job timeout. The job checks the source revision, records the runner image version and builds in a fresh runner temp directory. All fixture roles use the same executable. Before the tree starts, the job checks an effective outbound firewall block for that image. Checkout uses read-only repository access and disables credential persistence. The fixed tree receives only the Windows and temporary directory variables. It runs with the runner account's filesystem permissions inside the disposable VM.
+
+The workflow log includes the build receipt, per-case observations and summary as Base64 records. A reviewer can decode each record and check it against the run ID, attempt and commit shown in the same log. If the run loses its log or a case lacks its final observation, that case stays unknown. The workflow does not tag a release.

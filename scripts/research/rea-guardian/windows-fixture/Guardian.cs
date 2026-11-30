@@ -1,0 +1,320 @@
+// Controlled-fixture research only. This is not an admitted REA owner or sandbox.
+// It assumes an independently controlled guest and a trusted executable namespace;
+// a path derived from this process does not prove loaded-image identity.
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+namespace AntiBla.FixtureQualification
+{
+    internal static class Guardian
+    {
+        private const uint KillOnJobClose = 0x2000;
+        private const uint Breakaway = 0x0800;
+        private const uint SilentBreakaway = 0x1000;
+        private const uint InheritHandle = 0x1;
+        private const uint CreateSuspended = 0x00000004;
+        private const uint CreateNoWindow = 0x08000000;
+        private const uint ExtendedStartupInfoPresent = 0x00080000;
+        private const uint WaitObject0 = 0;
+        private const int JobAccounting = 1;
+        private const int JobExtendedLimits = 9;
+        private const int InsufficientBuffer = 122;
+        private const int DeadlineMilliseconds = 30000;
+        private static readonly IntPtr JobListAttribute = new IntPtr(0x0002000D);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BasicLimits
+        {
+            public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass, SchedulingClass;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IoCounters
+        {
+            public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
+            public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ExtendedLimits
+        {
+            public BasicLimits BasicLimitInformation;
+            public IoCounters IoInfo;
+            public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Accounting
+        {
+            public long TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime;
+            public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
+        }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct StartupInfo
+        {
+            public uint cb;
+            public IntPtr reserved, desktop, title;
+            public uint x, y, xSize, ySize, xCountChars, yCountChars, fillAttribute, flags;
+            public ushort showWindow, reserved2Size;
+            public IntPtr reserved2, stdInput, stdOutput, stdError;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct StartupInfoEx { public StartupInfo startup; public IntPtr attributes; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ProcessInformation { public IntPtr process, thread; public uint processId, threadId; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FileTime { public uint low, high; }
+
+        private sealed class OwnedHandle : SafeHandleZeroOrMinusOneIsInvalid
+        {
+            internal bool? CloseSucceeded;
+            internal OwnedHandle(IntPtr handle) : base(true) { SetHandle(handle); }
+            protected override bool ReleaseHandle()
+            {
+                bool ok = CloseHandle(handle);
+                CloseSucceeded = ok;
+                return ok;
+            }
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetInformationJobObject(OwnedHandle job, int infoClass, ref ExtendedLimits info, uint size);
+        [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "QueryInformationJobObject")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool QueryLimits(OwnedHandle job, int infoClass, out ExtendedLimits info, uint size, out uint returned);
+        [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "QueryInformationJobObject")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool QueryAccounting(OwnedHandle job, int infoClass, out Accounting info, uint size, out uint returned);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetHandleInformation(IntPtr handle, out uint flags);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool InitializeProcThreadAttributeList(IntPtr list, uint count, uint flags, ref UIntPtr size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, UIntPtr size, IntPtr previous, IntPtr returned);
+        [DllImport("kernel32.dll")]
+        private static extern void DeleteProcThreadAttributeList(IntPtr list);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CreateProcessW(string applicationName, StringBuilder commandLine,
+            IntPtr processAttributes, IntPtr threadAttributes, [MarshalAs(UnmanagedType.Bool)] bool inheritHandles,
+            uint flags, IntPtr environment, string currentDirectory, ref StartupInfoEx startup, out ProcessInformation process);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsProcessInJob(OwnedHandle process, OwnedHandle job, [MarshalAs(UnmanagedType.Bool)] out bool result);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint ResumeThread(OwnedHandle thread);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetProcessTimes(OwnedHandle process, out FileTime creation, out FileTime exit, out FileTime kernel, out FileTime user);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool TerminateJobObject(OwnedHandle job, uint exitCode);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint WaitForSingleObject(OwnedHandle handle, uint milliseconds);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern uint GetModuleFileNameW(IntPtr module, StringBuilder fileName, uint size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        private static void Require(bool condition, [CallerLineNumber] int line = 0)
+        {
+            if (!condition) throw new InvalidOperationException("precondition at line " + line.ToString(CultureInfo.InvariantCulture));
+        }
+        private static bool ValidRunId(string value)
+        {
+            if (value == null || value.Length != 32) return false;
+            foreach (char c in value) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+            return true;
+        }
+        private static int Remaining(Stopwatch clock)
+        {
+            long remaining = DeadlineMilliseconds - clock.ElapsedMilliseconds;
+            return remaining > 0 ? (int)remaining : 0;
+        }
+        private static string CurrentExecutable()
+        {
+            var value = new StringBuilder(32768);
+            uint count = GetModuleFileNameW(IntPtr.Zero, value, (uint)value.Capacity);
+            Require(count > 0 && count < value.Capacity);
+            string path = value.ToString();
+            Require(path.IndexOf('"') < 0);
+            return path;
+        }
+        private static bool ReadCloseLine(Stream input)
+        {
+            try
+            {
+                const string expected = "CLOSE";
+                for (int i = 0; i < expected.Length; i++) if (input.ReadByte() != expected[i]) return false;
+                int end = input.ReadByte();
+                if (end == '\r') end = input.ReadByte();
+                return end == '\n';
+            }
+            catch { return false; }
+        }
+        private static void WriteProtocolLine(Stream output, string line)
+        {
+            byte[] bytes = Encoding.ASCII.GetBytes(line + "\n");
+            output.Write(bytes, 0, bytes.Length);
+            output.Flush();
+        }
+        private static void CloseChecked(OwnedHandle handle)
+        {
+            Require(handle != null && !handle.IsInvalid);
+            handle.Dispose();
+            Require(handle.IsClosed && handle.CloseSucceeded == true);
+        }
+
+        internal static int Run(string runId)
+        {
+            if (!ValidRunId(runId)) return 2;
+            var clock = Stopwatch.StartNew();
+            var finished = new ManualResetEvent(false);
+            var watchdog = new Thread(delegate()
+            {
+                for (;;)
+                {
+                    int remaining = Remaining(clock);
+                    if (remaining == 0)
+                    {
+                        if (!finished.WaitOne(0)) Environment.Exit(124);
+                        return;
+                    }
+                    if (finished.WaitOne(remaining)) return;
+                }
+            });
+            watchdog.IsBackground = true;
+            watchdog.Start();
+            OwnedHandle job = null, process = null, thread = null;
+            IntPtr list = IntPtr.Zero, values = IntPtr.Zero, rawJob = IntPtr.Zero;
+            bool listInitialized = false;
+            ProcessInformation pi = new ProcessInformation();
+            string stage = "startup";
+            try
+            {
+                // The diagnostic's known x64 structure sizes avoid silently
+                // interpreting a different layout as a verified limit policy.
+                Require(IntPtr.Size == 8 && Marshal.SizeOf(typeof(ExtendedLimits)) == 144 && Marshal.SizeOf(typeof(Accounting)) == 48);
+                stage = "job-create";
+                rawJob = CreateJobObjectW(IntPtr.Zero, null);
+                Require(rawJob != IntPtr.Zero && rawJob != new IntPtr(-1));
+                job = new OwnedHandle(rawJob); rawJob = IntPtr.Zero;
+                uint handleFlags;
+                Require(GetHandleInformation(job.DangerousGetHandle(), out handleFlags) && (handleFlags & InheritHandle) == 0);
+                Accounting initialAccounting; uint returned;
+                Require(QueryAccounting(job, JobAccounting, out initialAccounting, (uint)Marshal.SizeOf(typeof(Accounting)), out returned) && returned == (uint)Marshal.SizeOf(typeof(Accounting)));
+                Require(initialAccounting.ActiveProcesses == 0 && initialAccounting.TotalProcesses == 0);
+                stage = "job-policy";
+                var limits = new ExtendedLimits(); limits.BasicLimitInformation.LimitFlags = KillOnJobClose;
+                Require(SetInformationJobObject(job, JobExtendedLimits, ref limits, (uint)Marshal.SizeOf(typeof(ExtendedLimits))));
+                ExtendedLimits observed;
+                Require(QueryLimits(job, JobExtendedLimits, out observed, (uint)Marshal.SizeOf(typeof(ExtendedLimits)), out returned) && returned == (uint)Marshal.SizeOf(typeof(ExtendedLimits)));
+                uint flags = observed.BasicLimitInformation.LimitFlags;
+                Require((flags & KillOnJobClose) != 0 && (flags & (Breakaway | SilentBreakaway)) == 0);
+
+                stage = "job-list-attribute";
+                UIntPtr size = UIntPtr.Zero;
+                bool sizing = InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
+                int error = Marshal.GetLastWin32Error();
+                Require(!sizing && error == InsufficientBuffer && size.ToUInt64() > 0 && size.ToUInt64() <= 4096);
+                list = Marshal.AllocHGlobal(checked((int)size.ToUInt64()));
+                Require(InitializeProcThreadAttributeList(list, 1, 0, ref size));
+                listInitialized = true;
+                values = Marshal.AllocHGlobal(IntPtr.Size);
+                Marshal.WriteIntPtr(values, job.DangerousGetHandle());
+                Require(UpdateProcThreadAttribute(list, 0, JobListAttribute, values, (UIntPtr)(uint)IntPtr.Size, IntPtr.Zero, IntPtr.Zero));
+                var startup = new StartupInfoEx(); startup.startup.cb = (uint)Marshal.SizeOf(typeof(StartupInfoEx)); startup.attributes = list;
+                string executable = CurrentExecutable();
+                var command = new StringBuilder("\"" + executable + "\" root " + runId);
+                stage = "create-suspended-root";
+                Require(Remaining(clock) > 0);
+                bool created = CreateProcessW(executable, command, IntPtr.Zero, IntPtr.Zero, false,
+                    CreateSuspended | CreateNoWindow | ExtendedStartupInfoPresent, IntPtr.Zero, null, ref startup, out pi);
+                // Output handles are not authority on API failure. Never close
+                // undefined values that could name an unrelated live handle.
+                if (!created) pi = new ProcessInformation();
+                Require(created);
+                // Wrap both original handles before any fixture work can run.
+                process = new OwnedHandle(pi.process); pi.process = IntPtr.Zero;
+                thread = new OwnedHandle(pi.thread); pi.thread = IntPtr.Zero;
+                Require(!process.IsInvalid && !thread.IsInvalid && pi.processId != 0);
+                DeleteProcThreadAttributeList(list); listInitialized = false;
+                Marshal.FreeHGlobal(values); values = IntPtr.Zero;
+                Marshal.FreeHGlobal(list); list = IntPtr.Zero;
+                stage = "verify-and-resume-root";
+                bool inJob;
+                Require(IsProcessInJob(process, job, out inJob) && inJob);
+                FileTime creation, exit, kernel, user;
+                Require(GetProcessTimes(process, out creation, out exit, out kernel, out user));
+                ulong start = ((ulong)creation.high << 32) | creation.low;
+                Require(start != 0 && Remaining(clock) > 0);
+                Require(ResumeThread(thread) == 1);
+                CloseChecked(thread); thread = null;
+                stage = "publish-root";
+                Stream output = Console.OpenStandardOutput();
+                WriteProtocolLine(output, "ROOT " + pi.processId.ToString(CultureInfo.InvariantCulture) + " " + start.ToString(CultureInfo.InvariantCulture));
+                stage = "read-close";
+                Require(Remaining(clock) > 0 && ReadCloseLine(Console.OpenStandardInput()));
+
+                // Only an explicit CLOSE may produce CLOSED. Job membership,
+                // root-handle signal, empty accounting and handle closure are
+                // all observed while the original owner still holds authority.
+                stage = "terminate-job";
+                Require(Remaining(clock) > 0 && TerminateJobObject(job, 0));
+                int wait = Remaining(clock);
+                Require(wait > 0 && WaitForSingleObject(process, (uint)wait) == WaitObject0);
+                Accounting accounting = new Accounting();
+                do
+                {
+                    Require(Remaining(clock) > 0 && QueryAccounting(job, JobAccounting, out accounting, (uint)Marshal.SizeOf(typeof(Accounting)), out returned) && returned == (uint)Marshal.SizeOf(typeof(Accounting)));
+                    if (accounting.ActiveProcesses == 0) break;
+                    Thread.Sleep(Math.Min(10, Remaining(clock)));
+                } while (Remaining(clock) > 0);
+                Require(accounting.ActiveProcesses == 0 && accounting.TotalProcesses > 0 && Remaining(clock) > 0);
+                stage = "close-handles";
+                CloseChecked(process); process = null;
+                CloseChecked(job); job = null;
+                Require(Remaining(clock) > 0);
+                stage = "publish-closed";
+                WriteProtocolLine(output, "CLOSED");
+                return 0;
+            }
+            catch (Exception error)
+            {
+                try { Console.Error.WriteLine("GUARDIAN_FAIL " + stage + " " + error.GetType().Name + " " + error.Message); Console.Error.Flush(); }
+                catch { }
+                return 1;
+            }
+            finally
+            {
+                if (listInitialized) DeleteProcThreadAttributeList(list);
+                if (values != IntPtr.Zero) Marshal.FreeHGlobal(values);
+                if (list != IntPtr.Zero) Marshal.FreeHGlobal(list);
+                if (pi.thread != IntPtr.Zero) CloseHandle(pi.thread);
+                if (pi.process != IntPtr.Zero) CloseHandle(pi.process);
+                if (thread != null) thread.Dispose();
+                if (process != null) process.Dispose();
+                if (job != null) job.Dispose();
+                if (rawJob != IntPtr.Zero && rawJob != new IntPtr(-1)) CloseHandle(rawJob);
+                finished.Set();
+                if (watchdog.Join(1000)) finished.Dispose();
+            }
+        }
+    }
+}

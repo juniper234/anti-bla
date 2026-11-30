@@ -1,0 +1,54 @@
+name: Windows process-tree QA
+
+on:
+  push:
+    branches: [qa/windows-fixed-tree]
+
+permissions:
+  contents: read
+
+jobs:
+  fixed-tree:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.22.1
+          package-manager-cache: false
+      - name: Verify runner and run fixed cases
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
+              $env:RUNNER_ARCH -ne 'X64' -or !$env:ImageOS -or !$env:ImageVersion -or
+              $env:GITHUB_REPOSITORY -ne 'juniper234/anti-bla' -or $env:GITHUB_REF -ne 'refs/heads/qa/windows-fixed-tree' -or
+              (git rev-parse HEAD) -ne $env:GITHUB_SHA -or (git status --porcelain)) {
+            throw 'Runner, image or source revision did not match the dedicated QA job.'
+          }
+          Write-Output "Run $env:GITHUB_RUN_ID attempt $env:GITHUB_RUN_ATTEMPT at $env:GITHUB_SHA on $env:ImageOS $env:ImageVersion"
+          $root = Join-Path $env:RUNNER_TEMP "anti-bla-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $env:TEMP = $env:TMP = $root
+          node --test test/research/guardian-fixture-events.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Transcript tests failed.' }
+          try {
+            node scripts/research/rea-guardian/windows-fixture/run-guest.mjs --in-disposable-guest
+            if ($LASTEXITCODE -ne 0) { throw 'The live fixture did not complete all three cases.' }
+          } finally {
+            $names = @('build.json', 'cases.json', 'close.jsonl', 'close.stderr', 'parent-exit.jsonl',
+              'parent-exit.stderr', 'guardian-death.jsonl', 'guardian-death.stderr')
+            foreach ($directory in (Get-ChildItem -LiteralPath $root -Filter 'fixed-tree-*' -Directory)) {
+              foreach ($name in $names) {
+                $file = Join-Path $directory.FullName $name
+                if (Test-Path -LiteralPath $file -PathType Leaf) {
+                  $bytes = [IO.File]::ReadAllBytes($file)
+                  if ($bytes.Length -gt 32768) { throw "Unexpected evidence size for $name." }
+                  Write-Output ("Evidence {0} base64 {1}" -f $name,[Convert]::ToBase64String($bytes))
+                }
+              }
+            }
+          }

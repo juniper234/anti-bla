@@ -1,0 +1,109 @@
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const MAX_BYTES = 16384;
+const maxFileTime = (1n << 64n) - 1n;
+const scenarios = new Set(['close', 'parent-exit', 'guardian-death']);
+const stringToken = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
+const integerToken = /(?:0|[1-9][0-9]*)/y;
+const fail = message => { throw new Error(`Invalid fixture events: ${message}`); };
+
+// Controller rows are flat objects of strings and nonnegative integers. Parse
+// this closed subset explicitly so escaped duplicate keys cannot disappear in
+// JSON.parse; nested values, exponents, comments and extra fields are refused.
+function parseRow(line) {
+  let position = 0;
+  const row = Object.create(null);
+  const whitespace = () => { while (line[position] === ' ' || line[position] === '\t') position++; };
+  const takeString = () => {
+    stringToken.lastIndex = position;
+    const match = stringToken.exec(line);
+    if (!match) fail('malformed string');
+    position = stringToken.lastIndex;
+    return JSON.parse(match[0]);
+  };
+  whitespace();
+  if (line[position++] !== '{') fail('row must be an object');
+  whitespace();
+  if (line[position] === '}') fail('empty object');
+  for (;;) {
+    whitespace();
+    const key = takeString();
+    if (Object.hasOwn(row, key)) fail('duplicate key');
+    whitespace();
+    if (line[position++] !== ':') fail('missing colon');
+    whitespace();
+    let value;
+    if (line[position] === '"') value = takeString();
+    else {
+      integerToken.lastIndex = position;
+      const match = integerToken.exec(line);
+      if (!match) fail('invalid value');
+      position = integerToken.lastIndex;
+      value = Number(match[0]);
+      if (!Number.isSafeInteger(value)) fail('integer out of range');
+    }
+    row[key] = value;
+    whitespace();
+    const delimiter = line[position++];
+    if (delimiter === '}') break;
+    if (delimiter !== ',') fail('invalid object delimiter');
+  }
+  whitespace();
+  if (position !== line.length) fail('trailing row data');
+  return row;
+}
+
+/** Check one complete controller JSONL transcript. It proves only the shape of
+ * supplied bytes, not process identity, guest isolation, or event authenticity.
+ * Repeated invocations have no replay state; caller must bind a fresh run ID. */
+export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
+  if (!scenarios.has(expectedScenario)) fail('unsupported scenario');
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > MAX_BYTES) fail('byte size');
+  let input;
+  try { input = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
+  catch { fail('invalid UTF-8'); }
+  if (!input.endsWith('\n')) fail('incomplete final row');
+  const lines = input.slice(0, -1).split('\n').map(line => line.endsWith('\r') ? line.slice(0, -1) : line);
+  const expected = ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
+    ...(expectedScenario === 'parent-exit' ? ['root-exited-leaf-alive'] : []),
+    expectedScenario === 'guardian-death' ? 'terminating-guardian' : 'requesting-close',
+    'tree-exited-sentinel-alive', 'fixture-case-observed'];
+  if (lines.length !== expected.length) fail('incomplete or repeated rows');
+  let runId, elapsed = -1;
+  const pids = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    const row = parseRow(lines[i]);
+    const required = i < 3 ? ['run', 'case', 'event', 'elapsedMs', 'pid', 'creationFileTime'] : ['run', 'case', 'event', 'elapsedMs'];
+    if (Object.keys(row).length !== required.length || required.some(key => !Object.hasOwn(row, key))) fail('incorrect fields');
+    if (typeof row.run !== 'string' || !/^[a-f0-9]{32}$/.test(row.run)) fail('invalid run');
+    if (runId === undefined) runId = row.run;
+    if (row.run !== runId || row.case !== expectedScenario || row.event !== expected[i]) fail('identity or event order');
+    if (!Number.isSafeInteger(row.elapsedMs) || row.elapsedMs < elapsed || row.elapsedMs > 15000) fail('elapsed time');
+    elapsed = row.elapsedMs;
+    if (i < 3) {
+      if (!Number.isSafeInteger(row.pid) || row.pid < 1 || row.pid > 2147483647 || pids.has(row.pid)) fail('process identity');
+      pids.add(row.pid);
+      if (typeof row.creationFileTime !== 'string' || !/^[1-9][0-9]{0,19}$/.test(row.creationFileTime) ||
+          BigInt(row.creationFileTime) > maxFileTime) fail('creation FILETIME');
+    }
+  }
+  if (expectedRunId !== undefined && runId !== expectedRunId) fail('transcript belongs to another invocation');
+  return Object.freeze({ schema: 'anti-bla.fixture-events-diagnostic/1', scenario: expectedScenario, runId,
+    events: lines.length, elapsedMs: elapsed, status: 'observed-format-only', authenticated: false,
+    releaseAuthority: false, admissionAuthority: false });
+}
+
+async function main() {
+  if (process.argv.length !== 3 || !scenarios.has(process.argv[2])) fail('expected one scenario');
+  const buffer = Buffer.alloc(MAX_BYTES);
+  let used = 0;
+  for await (const chunk of process.stdin) {
+    if (chunk.length > MAX_BYTES - used) fail('byte size');
+    chunk.copy(buffer, used); used += chunk.length;
+  }
+  process.stdout.write(JSON.stringify(verifyFixtureEvents(buffer.subarray(0, used), process.argv[2])) + '\n');
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { await main(); } catch (error) { process.stderr.write(`${error.message}\n`); process.exitCode = 2; }
+}

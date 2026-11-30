@@ -1,0 +1,223 @@
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
+
+namespace AntiBla.FixtureQualification
+{
+    // Runs outside the guardian Job; the sentinel is a direct child of this controller.
+    internal sealed class Controller
+    {
+        private const int CaseLimitMs = 15000;
+        private readonly Stopwatch clock = Stopwatch.StartNew();
+        private readonly string runId;
+        private readonly string scenario;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint clientPid);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateProcess(IntPtr process, uint code);
+
+        private Controller(string scenario, string runId) { this.scenario = scenario; this.runId = runId; }
+
+        private int Remaining()
+        {
+            long remaining = CaseLimitMs - clock.ElapsedMilliseconds;
+            if (remaining <= 0) throw new TimeoutException("Case deadline");
+            return (int)remaining;
+        }
+
+        private void Event(string name, string fields)
+        {
+            Console.WriteLine("{\"run\":\"" + runId + "\",\"case\":\"" + scenario
+                + "\",\"event\":\"" + name + "\",\"elapsedMs\":" + clock.ElapsedMilliseconds.ToString(Program.Invariant)
+                + fields + "}");
+        }
+
+        private static void Require(bool value, string message)
+        {
+            if (!value) throw new InvalidDataException(message);
+        }
+
+        private void ReadExact(Stream source, byte[] buffer)
+        {
+            int offset = 0;
+            while (offset < buffer.Length)
+            {
+                Task<int> read = source.ReadAsync(buffer, offset, buffer.Length - offset);
+                if (!read.Wait(Remaining())) throw new TimeoutException("Fixture read");
+                int count = read.GetAwaiter().GetResult();
+                if (count == 0) throw new EndOfStreamException("Incomplete fixture record");
+                offset += count;
+            }
+        }
+
+        private string GuardianLine(Process guardian)
+        {
+            var result = new StringBuilder();
+            var next = new byte[1];
+            while (result.Length < 80)
+            {
+                ReadExact(guardian.StandardOutput.BaseStream, next);
+                if (next[0] == 10)
+                {
+                    if (result.Length > 0 && result[result.Length - 1] == '\r') result.Length--;
+                    return result.ToString();
+                }
+                Require(next[0] == 13 || (next[0] >= 32 && next[0] <= 126), "Invalid guardian protocol");
+                result.Append((char)next[0]);
+            }
+            throw new InvalidDataException("Oversized guardian record");
+        }
+
+        private ObservedProcess Capture(string role, int pid, ulong creation)
+        {
+            var observed = ObservedProcess.Capture(pid, creation);
+            try
+            {
+                Event(role + "-alive", ",\"pid\":" + pid.ToString(Program.Invariant)
+                    + ",\"creationFileTime\":\"" + creation.ToString(Program.Invariant) + "\"");
+                return observed;
+            }
+            catch { observed.Dispose(); throw; }
+        }
+
+        private void ConnectPeer(NamedPipeServerStream pipe, int pid, ObservedProcess witness)
+        {
+            Task connect = Task.Factory.FromAsync(pipe.BeginWaitForConnection, pipe.EndWaitForConnection, null);
+            if (!connect.Wait(Remaining())) throw new TimeoutException("Fixture connection");
+            uint clientPid;
+            if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out clientPid)) throw new Win32Exception();
+            Require(clientPid == (uint)pid && !witness.Exited(), "Reporter is not the witnessed process");
+        }
+
+        private void Ready(NamedPipeServerStream pipe, int pid, ObservedProcess witness)
+        {
+            ConnectPeer(pipe, pid, witness);
+            var marker = new byte[1];
+            ReadExact(pipe, marker);
+            Require(marker[0] == 'R', "Missing fixture readiness marker");
+        }
+
+        // Only accepts Process objects returned by our own fixed-image StartFixture.
+        private static void StopDirect(Process process, uint exitCode)
+        {
+            if (process == null || process.HasExited) return;
+            if (!TerminateProcess(process.Handle, exitCode) && !process.HasExited) throw new Win32Exception();
+            if (!process.WaitForExit(3000)) throw new TimeoutException("Direct fixture cleanup");
+        }
+
+        private void Exercise(Process guardian, Process sentinel, NamedPipeServerStream pipe,
+            NamedPipeServerStream leafReady, NamedPipeServerStream sentinelReady)
+        {
+            string[] rootRecord = GuardianLine(guardian).Split(' ');
+            int rootPid;
+            ulong rootTime;
+            Require(rootRecord.Length == 3 && rootRecord[0] == "ROOT", "Expected guardian ROOT record");
+            if (!int.TryParse(rootRecord[1], NumberStyles.None, Program.Invariant, out rootPid)
+                || !ulong.TryParse(rootRecord[2], NumberStyles.None, Program.Invariant, out rootTime))
+                throw new InvalidDataException("Malformed root identity");
+
+            using (var root = Capture("root", rootPid, rootTime))
+            using (var sentinelWitness = Capture("sentinel", sentinel.Id, Program.Creation(sentinel)))
+            {
+                ConnectPeer(pipe, rootPid, root);
+                var identity = new byte[12];
+                ReadExact(pipe, identity);
+                int leafPid = BitConverter.ToInt32(identity, 0);
+                Require(leafPid != rootPid && leafPid != sentinel.Id && rootPid != sentinel.Id, "Fixture identities overlap");
+                using (var leaf = Capture("leaf", leafPid, BitConverter.ToUInt64(identity, 4)))
+                {
+                    Ready(leafReady, leafPid, leaf);
+                    Ready(sentinelReady, sentinel.Id, sentinelWitness);
+                    Require(!root.Exited() && !leaf.Exited() && !sentinelWitness.Exited() && !guardian.HasExited,
+                        "A fixture exited before the case");
+                    Event("fixture-tree-ready", "");
+                    if (scenario == "parent-exit")
+                    {
+                        pipe.WriteByte((byte)'E');
+                        var ack = new byte[1];
+                        ReadExact(pipe, ack);
+                        Require(ack[0] == 'A', "Missing parent exit acknowledgement");
+                        Require(root.WaitForExit(Remaining()) && !leaf.Exited(), "Leaf must outlive parent");
+                        Event("root-exited-leaf-alive", "");
+                    }
+                    if (scenario == "guardian-death")
+                    {
+                        Event("terminating-guardian", "");
+                        StopDirect(guardian, 47);
+                        Require(guardian.ExitCode == 47, "Guardian termination cause ambiguous");
+                    }
+                    else
+                    {
+                        Event("requesting-close", "");
+                        byte[] close = Encoding.ASCII.GetBytes("CLOSE\n");
+                        var input = guardian.StandardInput.BaseStream;
+                        Task write = input.WriteAsync(close, 0, close.Length);
+                        if (!write.Wait(Remaining())) throw new TimeoutException("Guardian input");
+                        if (!input.FlushAsync().Wait(Remaining())) throw new TimeoutException("Guardian flush");
+                        Require(GuardianLine(guardian) == "CLOSED", "Missing explicit guardian close");
+                        Require(guardian.WaitForExit(Remaining()) && guardian.ExitCode == 0, "Guardian close failed");
+                    }
+                    Require(root.WaitForExit(Remaining()) && leaf.WaitForExit(Remaining()), "Observed descendant alive after case");
+                    Require(!sentinelWitness.Exited(), "Unrelated sentinel exited");
+                    Remaining();
+                    Event("tree-exited-sentinel-alive", "");
+                }
+            }
+        }
+
+        private void RunOnce()
+        {
+            using (var pipe = new NamedPipeServerStream(Program.PipeName(runId), PipeDirection.InOut, 1,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 256, 256))
+            using (var leafReady = new NamedPipeServerStream(Program.PipeName(runId) + ".leaf", PipeDirection.In, 1,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
+            using (var sentinelReady = new NamedPipeServerStream(Program.PipeName(runId) + ".sentinel", PipeDirection.In, 1,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
+            using (var sentinel = Program.StartFixture("sentinel", runId))
+            {
+                try
+                {
+                    using (var guardian = Program.StartFixture("guardian", runId))
+                    {
+                        try { Exercise(guardian, sentinel, pipe, leafReady, sentinelReady); }
+                        finally { StopDirect(guardian, 48); }
+                    }
+                }
+                finally { StopDirect(sentinel, 49); }
+            }
+        }
+
+        internal static int Run(string scenario, string runId)
+        {
+            if (scenario != "close" && scenario != "parent-exit" && scenario != "guardian-death") return 2;
+            var controller = new Controller(scenario, runId);
+            // Keep the backstop active during failure reporting as well as cleanup.
+            using (new Timer(delegate { Environment.Exit(3); }, null, 25000, Timeout.Infinite))
+            {
+                try
+                {
+                    controller.RunOnce();
+                    controller.Remaining();
+                    controller.Event("fixture-case-observed", "");
+                    return 0;
+                }
+                catch (Exception e)
+                {
+                    controller.Event("fixture-case-unknown", "");
+                    Console.Error.WriteLine(e.Message);
+                    return 2;
+                }
+            }
+        }
+    }
+}
