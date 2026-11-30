@@ -7,10 +7,11 @@ function rows(scenario = 'close') {
   const events = ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
     ...(scenario === 'parent-exit' ? ['root-exit-acknowledged', 'root-exited-leaf-alive'] : []),
     ...(scenario === 'guardian-death' ? ['guardian-alive', 'terminating-guardian', 'guardian-exited'] : ['requesting-close']),
-    'tree-exited-sentinel-alive', 'fixture-case-observed'];
+    'tree-exited-sentinel-alive', 'sentinel-teardown', 'fixture-case-observed'];
   return events.map((event, i) => ({ run, case: scenario, event, elapsedMs: i * 3,
     ...(['guardian-alive', 'guardian-exited'].includes(event) ? { pid: 444, creationFileTime: '10000003' } : {}),
     ...(event === 'guardian-exited' ? { exitCode: 47, controllerExitCode: 47 } : {}),
+    ...(event === 'sentinel-teardown' ? { pid: 222, creationFileTime: '10000001', terminationIssued: 1, exitCode: 49 } : {}),
     ...(event === 'root-exited-leaf-alive' ? { exitCode: 23 } : {}),
     ...(i < 3 ? { pid: [111, 222, 333][i], creationFileTime: String(10000000 + i) } : {}) }));
 }
@@ -27,6 +28,11 @@ test('a valid transcript cannot satisfy another controller invocation', () => {
   const transcript = encode(rows());
   assert.equal(verifyFixtureEvents(transcript, 'close', run).runId, run);
   assert.throws(() => verifyFixtureEvents(transcript, 'close', 'f'.repeat(32)), /another invocation/);
+});
+
+test('sentinel survival alone cannot certify its later teardown', () => {
+  const withoutTeardown = rows().filter(row => row.event !== 'sentinel-teardown');
+  assert.throws(() => verifyFixtureEvents(encode(withoutTeardown), 'close', run), /Invalid fixture events/);
 });
 
 test('rejects missing, repeated, reordered, unknown and wrong-scenario records', () => {

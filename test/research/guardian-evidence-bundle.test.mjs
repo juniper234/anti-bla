@@ -18,25 +18,25 @@ const save = (dir, name, value) => writeFileSync(path.join(dir, name), json(valu
 function transcript(scenario, challenge) {
   let events = scenario === 'cancel-before-leaf'
     ? ['root-alive', 'sentinel-alive', 'root-awaiting-leaf-permission', 'requesting-cancel', 'cancelled-job-accounted',
-      'root-exited-sentinel-alive', 'fixture-case-observed']
+      'root-exited-sentinel-alive']
     : ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
     ...(scenario === 'parent-exit' ? ['root-exit-acknowledged', 'root-exited-leaf-alive'] : []),
     ...(scenario === 'observer-loss' ? ['leaf-witness-disposed'] : []),
     ...(scenario === 'stale-leaf-identity' ? ['stale-leaf-identity-rejected', 'tree-alive-after-rejection'] : []),
     ...(scenario === 'blocked-input' ? ['partial-close-read', 'guardian-watchdog-exited']
       : scenario === 'guardian-death' ? ['guardian-alive', 'terminating-guardian', 'guardian-exited'] : ['requesting-close']),
-    ...(scenario === 'observer-loss' ? ['root-exited-leaf-unobservable-sentinel-alive', 'fixture-case-unknown']
-      : ['tree-exited-sentinel-alive', 'fixture-case-observed'])];
+    scenario === 'observer-loss' ? 'root-exited-leaf-unobservable-sentinel-alive' : 'tree-exited-sentinel-alive'];
   if (scenario === 'repeat-close') {
     events = ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready', 'first-close-request',
       'first-close-receipt', 'tree-exited-before-repeat', 'second-close-request', 'second-close-receipt',
-      'tree-exited-sentinel-alive', 'fixture-case-observed'];
+      'tree-exited-sentinel-alive'];
   }
   if (scenario === 'cancel-after-ready') {
     events = ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready', 'ready-job-accounted',
-      'ready-job-members', 'requesting-cancel', 'cancelled-job-accounted', 'tree-exited-sentinel-alive', 'fixture-case-observed'];
+      'ready-job-members', 'requesting-cancel', 'cancelled-job-accounted', 'tree-exited-sentinel-alive'];
   }
-  const blockedTimes = [10, 20, 30, 40, 50, 30050, 30060, 30070];
+  events.push('sentinel-teardown', scenario === 'observer-loss' ? 'fixture-case-unknown' : 'fixture-case-observed');
+  const blockedTimes = [10, 20, 30, 40, 50, 30050, 30060, 30065, 30070];
   // Adjacent trials reuse PIDs one FILETIME tick apart, above Number's exact range.
   const firstCreation = 134405130983161840n + BigInt(scenarios.indexOf(scenario));
   const rows = events.map((event, index) => ({ run: challenge, case: scenario, event,
@@ -51,6 +51,7 @@ function transcript(scenario, challenge) {
     ...(event === 'guardian-watchdog-exited' ? { exitCode: 124 } : {}),
     ...(['guardian-alive', 'guardian-exited'].includes(event) ? { pid: 444, creationFileTime: String(firstCreation + 3n) } : {}),
     ...(event === 'guardian-exited' ? { exitCode: 47, controllerExitCode: 47 } : {}),
+    ...(event === 'sentinel-teardown' ? { pid: 222, creationFileTime: String(firstCreation + 1n), terminationIssued: 1, exitCode: 49 } : {}),
     ...(event === 'root-exited-leaf-alive' ? { exitCode: 23 } : {}),
     ...(event.startsWith('first-close-') ? { requestNonce: 'a'.repeat(32) } : {}),
     ...(event.startsWith('second-close-') ? { requestNonce: 'b'.repeat(32) } : {}),
@@ -87,6 +88,32 @@ test('accepts a complete synthetic fixture-only bundle', async t => {
   assert.equal(result.cases.length, 9);
   assert.equal(result.cases.at(-1).result, 'unknown');
 });
+
+for (const scenario of ['close', 'cancel-before-leaf', 'observer-loss']) {
+  test(`${scenario} requires an explicit teardown of the original sentinel after its survival observation`, t => {
+    const dir = bundle(t), receipt = read(dir, 'cases.json');
+    const trial = receipt.cases.find(row => row.scenario === scenario);
+    const file = path.join(dir, scenario + '.jsonl'), original = readFileSync(file, 'utf8');
+    const originalRows = original.trimEnd().split('\r\n').map(line => JSON.parse(line));
+    const birth = originalRows.find(row => row.event === 'sentinel-alive').creationFileTime;
+    for (const change of ['missing', 'early', { pid: 111 }, { creationFileTime: String(BigInt(birth) - 1n) },
+      { terminationIssued: 0 }, { terminationIssued: '1' }, { exitCode: 3 }, { exitCode: '49' }]) {
+      const rows = structuredClone(originalRows);
+      const i = rows.findIndex(row => row.event === 'sentinel-teardown');
+      if (change === 'missing') rows.splice(i, 1);
+      else if (change === 'early') {
+        rows[i].elapsedMs = rows[i - 1].elapsedMs;
+        [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]];
+      }
+      else Object.assign(rows[i], change);
+      const changed = rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n';
+      writeFileSync(file, changed);
+      trial.stdoutSha256 = sha256(changed);
+      save(dir, 'cases.json', receipt);
+      assert.throws(() => verifyEvidenceBundle(dir, identity), /Invalid fixture events/);
+    }
+  });
+}
 
 test('parent exit requires both the pipe acknowledgment and the witnessed cooperative exit code', t => {
   const dir = bundle(t), receipt = read(dir, 'cases.json');

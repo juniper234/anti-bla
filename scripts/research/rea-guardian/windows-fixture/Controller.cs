@@ -118,11 +118,17 @@ namespace AntiBla.FixtureQualification
         }
 
         // Only accepts Process objects returned by our own fixed-image StartFixture.
-        private static void StopDirect(Process process, uint exitCode)
+        private static bool StopDirect(Process process, uint exitCode)
         {
-            if (process == null || process.HasExited) return;
-            if (!TerminateProcess(process.Handle, exitCode) && !process.HasExited) throw new Win32Exception();
+            if (process == null || process.HasExited) return false;
+            bool issued = TerminateProcess(process.Handle, exitCode);
+            if (!issued)
+            {
+                int error = Marshal.GetLastWin32Error();
+                if (!process.HasExited) throw new Win32Exception(error);
+            }
             if (!process.WaitForExit(3000)) throw new TimeoutException("Direct fixture cleanup");
+            return issued;
         }
 
         private string ExchangeCleanupRequest(Process guardian, string command)
@@ -370,16 +376,24 @@ namespace AntiBla.FixtureQualification
                 PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
             using (var sentinel = Program.StartFixture("sentinel", runId))
             {
+                const uint sentinelTeardownCode = 49;
+                bool treeExitObserved, terminationIssued;
                 try
                 {
                     string guardianRole = scenario == "blocked-input" ? "guardian-input-probe" : "guardian";
                     using (var guardian = Program.StartFixture(guardianRole, runId))
                     {
-                        try { return Exercise(guardian, sentinel, pipe, leafReady, sentinelReady); }
+                        try { treeExitObserved = Exercise(guardian, sentinel, pipe, leafReady, sentinelReady); }
                         finally { StopDirect(guardian, 48); }
                     }
                 }
-                finally { StopDirect(sentinel, 49); }
+                finally { terminationIssued = StopDirect(sentinel, sentinelTeardownCode); }
+                uint exitCode = unchecked((uint)sentinel.ExitCode);
+                Event("sentinel-teardown", IdentityFields(sentinel.Id, Program.Creation(sentinel))
+                    + ",\"terminationIssued\":" + (terminationIssued ? "1" : "0")
+                    + ",\"exitCode\":" + exitCode.ToString(Program.Invariant));
+                Require(terminationIssued && exitCode == sentinelTeardownCode, "Sentinel teardown was not confirmed");
+                return treeExitObserved;
             }
         }
 

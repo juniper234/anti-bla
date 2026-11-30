@@ -35,6 +35,8 @@ node scripts/research/rea-guardian/windows-fixture/run-guest.mjs --in-disposable
 
 The runner compiles the fixed sources in a fresh directory, launches each case with a minimal environment, and prints the location of its local evidence. Each case has its own challenge, stdout, stderr and result record. The Windows runner and the Linux verifier both check the PID and exact creation FILETIME for each witnessed root, leaf and sentinel. Windows can reuse a PID between cases. If both values recur, the evidence cannot distinguish the two process instances and the suite fails verification. Exit 0 requires observed cleanup in eight cases and an explicit unknown leaf outcome in the observer-loss control. An unexpected outcome stops the runner with exit 2.
 
+Every completed case records a live sentinel in its final observation of the tree. The controller then stops its own sentinel through the original process handle. The separate `sentinel-teardown` record must match the sentinel's PID and creation FILETIME, confirm that Windows accepted the termination request, and report exit code 49. In the observer-loss case this confirms sentinel cleanup while the leaf outcome stays unknown.
+
 | Case | Action | Required observation |
 | --- | --- | --- |
 | `close` | Send the exact close request after readiness. | Guardian acknowledges close and exits successfully. Both tree processes exit. Sentinel survives. |

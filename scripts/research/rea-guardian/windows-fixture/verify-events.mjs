@@ -78,14 +78,14 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
   const startupCancellation = expectedScenario === 'cancel-before-leaf';
   const expected = startupCancellation
     ? ['root-alive', 'sentinel-alive', 'root-awaiting-leaf-permission', 'requesting-cancel',
-      'cancelled-job-accounted', 'root-exited-sentinel-alive', 'fixture-case-observed']
+      'cancelled-job-accounted', 'root-exited-sentinel-alive']
     : ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
     ...actionsAfterReadiness[expectedScenario],
-    ...(expectedScenario === 'observer-loss' ? ['root-exited-leaf-unobservable-sentinel-alive', 'fixture-case-unknown']
-      : ['tree-exited-sentinel-alive', 'fixture-case-observed'])];
+    expectedScenario === 'observer-loss' ? 'root-exited-leaf-unobservable-sentinel-alive' : 'tree-exited-sentinel-alive'];
+  expected.push('sentinel-teardown', expectedScenario === 'observer-loss' ? 'fixture-case-unknown' : 'fixture-case-observed');
   if (lines.length !== expected.length) fail('incomplete or repeated rows');
   let runId, elapsed = -1;
-  let closeNonce, closeReceipt, readyJobTotal, readyJobActive, leafIdentity, guardianIdentity;
+  let closeNonce, closeReceipt, readyJobTotal, readyJobActive, leafIdentity, guardianIdentity, sentinelIdentity;
   let deadlineMs = expectedScenario === 'blocked-input' ? 45000 : 15000;
   const roleByPid = new Map();
   const processKeys = [];
@@ -112,6 +112,11 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
       closeReceipt = row.receiptId;
     }
     if (expected[i] === 'guardian-watchdog-exited') required.push('exitCode');
+    if (expected[i] === 'sentinel-teardown') {
+      required.push('pid', 'creationFileTime', 'terminationIssued', 'exitCode');
+      if (row.pid !== sentinelIdentity.pid || row.creationFileTime !== sentinelIdentity.creationFileTime ||
+          row.terminationIssued !== 1 || row.exitCode !== 49) fail('sentinel teardown evidence');
+    }
     if (expected[i] === 'guardian-exited') {
       required.push('pid', 'creationFileTime', 'exitCode', 'controllerExitCode');
       if (row.pid !== guardianIdentity.pid || row.creationFileTime !== guardianIdentity.creationFileTime ||
@@ -171,6 +176,7 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
       }
       if (row.event === 'leaf-alive') leafIdentity = row;
       if (row.event === 'guardian-alive') guardianIdentity = row;
+      if (row.event === 'sentinel-alive') sentinelIdentity = row;
     }
   }
   if (expectedRunId !== undefined && runId !== expectedRunId) fail('transcript belongs to another invocation');
