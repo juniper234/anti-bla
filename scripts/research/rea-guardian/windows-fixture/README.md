@@ -33,24 +33,25 @@ Use an isolated Windows x64 environment with a trusted executable namespace and 
 node scripts/research/rea-guardian/windows-fixture/run-guest.mjs --in-disposable-guest
 ```
 
-The runner compiles the fixed sources in a fresh directory, launches each case with a minimal environment, and prints the location of its local evidence. Each case has its own challenge, stdout, stderr and result record. Exit 0 requires observed cleanup in three cases and an explicit unknown leaf outcome in the observer-loss control. An unexpected outcome stops the runner with exit 2.
+The runner compiles the fixed sources in a fresh directory, launches each case with a minimal environment, and prints the location of its local evidence. Each case has its own challenge, stdout, stderr and result record. Exit 0 requires observed cleanup in four cases and an explicit unknown leaf outcome in the observer-loss control. An unexpected outcome stops the runner with exit 2.
 
 | Case | Action | Required observation |
 | --- | --- | --- |
 | `close` | Send the exact close request after readiness. | Guardian acknowledges close and exits successfully. Both tree processes exit. Sentinel survives. |
 | `parent-exit` | Ask the root to acknowledge and exit first. | Leaf is independently observed alive after root exit, then exits after Job cleanup. Sentinel survives. |
 | `guardian-death` | Terminate only the controller's original guardian process handle. | Guardian exits with the injected code. Both tree processes exit and sentinel survives without an observer keeping the Job open. |
+| `cancel-before-leaf` | Cancel after the root signals that it is waiting for permission to start the leaf. | The guardian reports one process ever assigned to its Job and zero still active. The controller observes the original root exit and the unrelated sentinel survive. |
 | `observer-loss` | Dispose the leaf's read-only witness handle after readiness, then close the guardian normally. | The root exits and the sentinel survives. Reading the disposed handle fails. The controller records the leaf outcome as unknown and exits 4 after cleanup. |
 
 The current matrix covers a benign fixture in one Windows environment. Production REA admission still needs loaded-image and entrypoint binding, independent environment qualification, controller or witness loss, cancellation during startup, blocked I/O, and genuine two-pin provider tests. A serialized transcript cannot authorize a provider or a benchmark result.
 
 ## GitHub-hosted fixture QA
 
-A push to `qa/windows-fixed-tree` schedules the four cases in one GitHub-hosted Windows x64 VM with a ten-minute job timeout. The job checks the source revision, records the runner image version and builds in a fresh runner temp directory. All fixture roles use the same executable. Before the tree starts, the job checks an effective outbound firewall block for that image. Checkout uses read-only repository access and disables credential persistence. The fixed tree receives only the Windows and temporary directory variables. It runs with the runner account's filesystem permissions inside the disposable VM.
+A push to `qa/windows-fixed-tree` schedules the five cases in one GitHub-hosted Windows x64 VM with a ten-minute job timeout. The job checks the source revision, records the runner image version and builds in a fresh runner temp directory. All fixture roles use the same executable. Before the tree starts, the job checks an effective outbound firewall block for that image. Checkout uses read-only repository access and disables credential persistence. The fixed tree receives only the Windows and temporary directory variables. It runs with the runner account's filesystem permissions inside the disposable VM.
 
 The workflow log includes the build receipt, per-case observations and summary as Base64 records. A reviewer can decode each record and check it against the run ID, attempt and commit shown in the same log. If the run loses its log or a case lacks its final observation, that case stays unknown. The workflow does not tag a release.
 
-After the Windows job ends, a separate Linux job downloads its receipts. It compares the five C# source hashes with its own checkout, verifies the run identity and replays the four transcripts against their case-specific challenges and stream hashes. The evidence archive is retained for 30 days. To reproduce its checks from the same commit, extract the archive and run:
+After the Windows job ends, a separate Linux job downloads its receipts. It compares the five C# source hashes with its own checkout, verifies the run identity and replays the transcripts against their case-specific challenges and stream hashes. The evidence archive is retained for 30 days. To reproduce its checks from the same commit, extract the archive and run:
 
 ```text
 node scripts/research/rea-guardian/windows-fixture/verify-evidence.mjs <directory> <run-id> <attempt> <commit>

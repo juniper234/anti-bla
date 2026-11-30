@@ -156,17 +156,19 @@ namespace AntiBla.FixtureQualification
             Require(path.IndexOf('"') < 0);
             return path;
         }
-        private static bool ReadCloseLine(Stream input)
+        private static string ReadCleanupRequest(Stream input)
         {
-            try
+            var word = new StringBuilder(6);
+            int next = input.ReadByte();
+            while (next >= 'A' && next <= 'Z' && word.Length < 6)
             {
-                const string expected = "CLOSE";
-                for (int i = 0; i < expected.Length; i++) if (input.ReadByte() != expected[i]) return false;
-                int end = input.ReadByte();
-                if (end == '\r') end = input.ReadByte();
-                return end == '\n';
+                word.Append((char)next);
+                next = input.ReadByte();
             }
-            catch { return false; }
+            if (next == '\r') next = input.ReadByte();
+            string request = word.ToString();
+            Require(next == '\n' && (request == "CLOSE" || request == "CANCEL"));
+            return request;
         }
         private static void WriteProtocolLine(Stream output, string line)
         {
@@ -269,8 +271,9 @@ namespace AntiBla.FixtureQualification
                 stage = "publish-root";
                 Stream output = Console.OpenStandardOutput();
                 WriteProtocolLine(output, "ROOT " + pi.processId.ToString(CultureInfo.InvariantCulture) + " " + start.ToString(CultureInfo.InvariantCulture));
-                stage = "read-close";
-                Require(Remaining(clock) > 0 && ReadCloseLine(Console.OpenStandardInput()));
+                stage = "read-cleanup-request";
+                Require(Remaining(clock) > 0);
+                string request = ReadCleanupRequest(Console.OpenStandardInput());
 
                 // Only an explicit CLOSE may produce CLOSED. Job membership,
                 // root-handle signal, empty accounting and handle closure are
@@ -292,7 +295,9 @@ namespace AntiBla.FixtureQualification
                 CloseChecked(job); job = null;
                 Require(Remaining(clock) > 0);
                 stage = "publish-closed";
-                WriteProtocolLine(output, "CLOSED");
+                string reply = request == "CLOSE" ? "CLOSED" : String.Format(CultureInfo.InvariantCulture,
+                    "CANCELLED {0} {1}", accounting.TotalProcesses, accounting.ActiveProcesses);
+                WriteProtocolLine(output, reply);
                 return 0;
             }
             catch (Exception error)

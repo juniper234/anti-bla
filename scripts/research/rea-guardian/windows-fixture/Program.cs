@@ -52,6 +52,10 @@ namespace AntiBla.FixtureQualification
             using (var pipe = new NamedPipeClientStream(".", PipeName(runId), PipeDirection.InOut))
             {
                 pipe.Connect(10000);
+                // No descendant may start until this run's controller releases the root.
+                pipe.WriteByte((byte)'B');
+                pipe.Flush();
+                if (pipe.ReadByte() != 'S') return 2;
                 using (var leaf = StartFixture("leaf", runId))
                 {
                     using (var writer = new BinaryWriter(pipe, System.Text.Encoding.UTF8, true))

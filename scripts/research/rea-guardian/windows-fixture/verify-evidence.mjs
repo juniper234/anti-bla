@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyFixtureEvents } from './verify-events.mjs';
 
-const scenarios = ['close', 'parent-exit', 'guardian-death', 'observer-loss'];
+const scenarios = ['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'observer-loss'];
 const sources = ['Guardian.cs', 'Observer.cs', 'Controller.cs', 'Program.cs', 'ObserverSelfCheck.cs'];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const text = new TextDecoder('utf-8', { fatal: true });

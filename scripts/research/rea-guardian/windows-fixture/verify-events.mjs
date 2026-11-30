@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 const MAX_BYTES = 16384;
 const maxFileTime = (1n << 64n) - 1n;
-const scenarios = new Set(['close', 'parent-exit', 'guardian-death', 'observer-loss']);
+const scenarios = new Set(['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'observer-loss']);
 const stringToken = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
 const integerToken = /(?:0|[1-9][0-9]*)/y;
 const fail = message => { throw new Error(`Invalid fixture events: ${message}`); };
@@ -65,7 +65,11 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
   catch { fail('invalid UTF-8'); }
   if (!input.endsWith('\n')) fail('incomplete final row');
   const lines = input.slice(0, -1).split('\n').map(line => line.endsWith('\r') ? line.slice(0, -1) : line);
-  const expected = ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
+  const startupCancellation = expectedScenario === 'cancel-before-leaf';
+  const expected = startupCancellation
+    ? ['root-alive', 'sentinel-alive', 'root-awaiting-leaf-permission', 'requesting-cancel',
+      'cancelled-job-accounted', 'root-exited-sentinel-alive', 'fixture-case-observed']
+    : ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
     ...(expectedScenario === 'parent-exit' ? ['root-exited-leaf-alive'] : []),
     ...(expectedScenario === 'observer-loss' ? ['leaf-witness-disposed'] : []),
     expectedScenario === 'guardian-death' ? 'terminating-guardian' : 'requesting-close',
@@ -76,14 +80,20 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
   const pids = new Set();
   for (let i = 0; i < lines.length; i++) {
     const row = parseRow(lines[i]);
-    const required = i < 3 ? ['run', 'case', 'event', 'elapsedMs', 'pid', 'creationFileTime'] : ['run', 'case', 'event', 'elapsedMs'];
+    const processIdentity = i < (startupCancellation ? 2 : 3);
+    const required = ['run', 'case', 'event', 'elapsedMs'];
+    if (processIdentity) required.push('pid', 'creationFileTime');
+    if (expected[i] === 'cancelled-job-accounted') {
+      required.push('totalProcesses', 'activeProcesses');
+      if (row.totalProcesses !== 1 || row.activeProcesses !== 0) fail('startup cancellation Job counts');
+    }
     if (Object.keys(row).length !== required.length || required.some(key => !Object.hasOwn(row, key))) fail('incorrect fields');
     if (typeof row.run !== 'string' || !/^[a-f0-9]{32}$/.test(row.run)) fail('invalid run');
     if (runId === undefined) runId = row.run;
     if (row.run !== runId || row.case !== expectedScenario || row.event !== expected[i]) fail('identity or event order');
     if (!Number.isSafeInteger(row.elapsedMs) || row.elapsedMs < elapsed || row.elapsedMs > 15000) fail('elapsed time');
     elapsed = row.elapsedMs;
-    if (i < 3) {
+    if (processIdentity) {
       if (!Number.isSafeInteger(row.pid) || row.pid < 1 || row.pid > 2147483647 || pids.has(row.pid)) fail('process identity');
       pids.add(row.pid);
       if (typeof row.creationFileTime !== 'string' || !/^[1-9][0-9]{0,19}$/.test(row.creationFileTime) ||

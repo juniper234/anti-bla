@@ -115,6 +115,18 @@ namespace AntiBla.FixtureQualification
             if (!process.WaitForExit(3000)) throw new TimeoutException("Direct fixture cleanup");
         }
 
+        private string RequestCleanup(Process guardian, bool cancel)
+        {
+            Event(cancel ? "requesting-cancel" : "requesting-close", "");
+            byte[] request = Encoding.ASCII.GetBytes(cancel ? "CANCEL\n" : "CLOSE\n");
+            var input = guardian.StandardInput.BaseStream;
+            if (!input.WriteAsync(request, 0, request.Length).Wait(Remaining())) throw new TimeoutException("Guardian input");
+            if (!input.FlushAsync().Wait(Remaining())) throw new TimeoutException("Guardian flush");
+            string reply = GuardianLine(guardian);
+            Require(guardian.WaitForExit(Remaining()) && guardian.ExitCode == 0, "Guardian cleanup failed");
+            return reply;
+        }
+
         private bool Exercise(Process guardian, Process sentinel, NamedPipeServerStream pipe,
             NamedPipeServerStream leafReady, NamedPipeServerStream sentinelReady)
         {
@@ -130,6 +142,30 @@ namespace AntiBla.FixtureQualification
             using (var sentinelWitness = Capture("sentinel", sentinel.Id, Program.Creation(sentinel)))
             {
                 ConnectPeer(pipe, rootPid, root);
+                var barrier = new byte[1];
+                ReadExact(pipe, barrier);
+                Require(barrier[0] == 'B', "Missing root startup barrier");
+                if (scenario == "cancel-before-leaf")
+                {
+                    Ready(sentinelReady, sentinel.Id, sentinelWitness);
+                    Require(rootPid != sentinel.Id && !root.Exited() && !sentinelWitness.Exited() && !guardian.HasExited,
+                        "Missing live fixture participants at startup");
+                    Event("root-awaiting-leaf-permission", "");
+                    string[] counts = RequestCleanup(guardian, true).Split(' ');
+                    uint total, active;
+                    Require(counts.Length == 3 && counts[0] == "CANCELLED", "Missing cancellation receipt");
+                    if (!uint.TryParse(counts[1], NumberStyles.None, Program.Invariant, out total) ||
+                        !uint.TryParse(counts[2], NumberStyles.None, Program.Invariant, out active))
+                        throw new InvalidDataException("Invalid cancellation counts");
+                    Event("cancelled-job-accounted", ",\"totalProcesses\":" + total.ToString(Program.Invariant) +
+                        ",\"activeProcesses\":" + active.ToString(Program.Invariant));
+                    Require(total == 1 && active == 0, "Startup cancellation admitted other work or left the Job occupied");
+                    Require(root.WaitForExit(Remaining()) && !sentinelWitness.Exited(), "Startup cleanup observation failed");
+                    Event("root-exited-sentinel-alive", "");
+                    return true;
+                }
+                pipe.WriteByte((byte)'S');
+                pipe.Flush();
                 var identity = new byte[12];
                 ReadExact(pipe, identity);
                 int leafPid = BitConverter.ToInt32(identity, 0);
@@ -163,14 +199,7 @@ namespace AntiBla.FixtureQualification
                     }
                     else
                     {
-                        Event("requesting-close", "");
-                        byte[] close = Encoding.ASCII.GetBytes("CLOSE\n");
-                        var input = guardian.StandardInput.BaseStream;
-                        Task write = input.WriteAsync(close, 0, close.Length);
-                        if (!write.Wait(Remaining())) throw new TimeoutException("Guardian input");
-                        if (!input.FlushAsync().Wait(Remaining())) throw new TimeoutException("Guardian flush");
-                        Require(GuardianLine(guardian) == "CLOSED", "Missing explicit guardian close");
-                        Require(guardian.WaitForExit(Remaining()) && guardian.ExitCode == 0, "Guardian close failed");
+                        Require(RequestCleanup(guardian, false) == "CLOSED", "Missing explicit guardian close");
                     }
                     Require(root.WaitForExit(Remaining()), "Root alive after case");
                     try { Require(leaf.WaitForExit(Remaining()), "Leaf alive after case"); }
@@ -213,7 +242,8 @@ namespace AntiBla.FixtureQualification
 
         internal static int Run(string scenario, string runId)
         {
-            if (scenario != "close" && scenario != "parent-exit" && scenario != "guardian-death" && scenario != "observer-loss") return 2;
+            if (scenario != "close" && scenario != "parent-exit" && scenario != "guardian-death" &&
+                scenario != "observer-loss" && scenario != "cancel-before-leaf") return 2;
             var controller = new Controller(scenario, runId);
             // Keep the backstop active during failure reporting as well as cleanup.
             using (new Timer(delegate { Environment.Exit(3); }, null, 25000, Timeout.Infinite))

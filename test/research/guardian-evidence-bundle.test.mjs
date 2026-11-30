@@ -7,7 +7,7 @@ import path from 'node:path';
 import { verifyEvidenceBundle } from '../../scripts/research/rea-guardian/windows-fixture/verify-evidence.mjs';
 
 const identity = Object.freeze({ runId: '123', attempt: '1', commit: 'a'.repeat(40) });
-const scenarios = ['close', 'parent-exit', 'guardian-death', 'observer-loss'];
+const scenarios = ['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'observer-loss'];
 const sources = ['Guardian.cs', 'Observer.cs', 'Controller.cs', 'Program.cs', 'ObserverSelfCheck.cs'];
 const fixtureSha256 = 'b'.repeat(64);
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -16,14 +16,19 @@ const read = (dir, name) => JSON.parse(readFileSync(path.join(dir, name), 'utf8'
 const save = (dir, name, value) => writeFileSync(path.join(dir, name), json(value));
 
 function transcript(scenario, challenge) {
-  const events = ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
+  const events = scenario === 'cancel-before-leaf'
+    ? ['root-alive', 'sentinel-alive', 'root-awaiting-leaf-permission', 'requesting-cancel', 'cancelled-job-accounted',
+      'root-exited-sentinel-alive', 'fixture-case-observed']
+    : ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
     ...(scenario === 'parent-exit' ? ['root-exited-leaf-alive'] : []),
     ...(scenario === 'observer-loss' ? ['leaf-witness-disposed'] : []),
     scenario === 'guardian-death' ? 'terminating-guardian' : 'requesting-close',
     ...(scenario === 'observer-loss' ? ['root-exited-leaf-unobservable-sentinel-alive', 'fixture-case-unknown']
       : ['tree-exited-sentinel-alive', 'fixture-case-observed'])];
   const rows = events.map((event, index) => ({ run: challenge, case: scenario, event, elapsedMs: index * 2,
-    ...(index < 3 ? { pid: [111, 222, 333][index], creationFileTime: String(10000000 + index) } : {}) }));
+    ...(['root-alive', 'sentinel-alive', 'leaf-alive'].includes(event)
+      ? { pid: [111, 222, 333][index], creationFileTime: String(10000000 + index) } : {}),
+    ...(event === 'cancelled-job-accounted' ? { totalProcesses: 1, activeProcesses: 0 } : {}) }));
   return Buffer.from(rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n');
 }
 
@@ -53,7 +58,7 @@ function bundle(t) {
 test('accepts a complete synthetic fixture-only bundle', async t => {
   const result = await verifyEvidenceBundle(bundle(t), identity);
   assert.ok(Array.isArray(result.cases));
-  assert.equal(result.cases.length, 4);
+  assert.equal(result.cases.length, 5);
   assert.equal(result.cases.at(-1).result, 'unknown');
 });
 
@@ -61,7 +66,24 @@ test('accepts a CRLF run receipt as written on Windows', async t => {
   const dir = bundle(t), file = path.join(dir, 'run.json');
   writeFileSync(file, readFileSync(file, 'utf8').replaceAll('\n', '\r\n'));
   const result = await verifyEvidenceBundle(dir, identity);
-  assert.equal(result.cases.length, 4);
+  assert.equal(result.cases.length, 5);
+});
+
+test('startup cancellation requires the root barrier, one admitted process and an empty Job', t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  const row = receipt.cases.find(entry => entry.scenario === 'cancel-before-leaf');
+  const file = path.join(dir, row.scenario + '.jsonl'), original = readFileSync(file, 'utf8');
+  for (const [before, after] of [
+    ['root-awaiting-leaf-permission', 'leaf-alive'], ['requesting-cancel', 'requesting-close'],
+    ['"totalProcesses":1', '"totalProcesses":2'], ['"activeProcesses":0', '"activeProcesses":1'],
+    ['root-exited-sentinel-alive', 'tree-exited-sentinel-alive']
+  ]) {
+    const changed = Buffer.from(original.replace(before, after));
+    writeFileSync(file, changed);
+    row.stdoutSha256 = sha256(changed);
+    save(dir, 'cases.json', receipt);
+    assert.throws(() => verifyEvidenceBundle(dir, identity));
+  }
 });
 
 test('observer loss cannot certify a clean exit or accept a generic error', t => {

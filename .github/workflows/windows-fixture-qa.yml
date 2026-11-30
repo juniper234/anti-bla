@@ -56,7 +56,8 @@ jobs:
               imageVersion = $env:ImageVersion
             } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $exportDir 'run.json') -Encoding utf8NoBOM
             $names = @('build.json', 'cases.json', 'close.jsonl', 'close.stderr', 'parent-exit.jsonl',
-              'parent-exit.stderr', 'guardian-death.jsonl', 'guardian-death.stderr', 'observer-loss.jsonl', 'observer-loss.stderr')
+              'parent-exit.stderr', 'guardian-death.jsonl', 'guardian-death.stderr', 'observer-loss.jsonl', 'observer-loss.stderr',
+              'cancel-before-leaf.jsonl', 'cancel-before-leaf.stderr')
             $directories = @(Get-ChildItem -LiteralPath $root -Filter 'fixed-tree-*' -Directory)
             if ($directories.Count -gt 1) { throw 'Ambiguous fixture evidence directories.' }
             foreach ($directory in $directories) {
