@@ -120,16 +120,42 @@ namespace AntiBla.FixtureQualification
             if (!process.WaitForExit(3000)) throw new TimeoutException("Direct fixture cleanup");
         }
 
-        private string RequestCleanup(Process guardian, bool cancel)
+        private string ExchangeCleanupRequest(Process guardian, string command)
         {
-            Event(cancel ? "requesting-cancel" : "requesting-close", "");
-            byte[] request = Encoding.ASCII.GetBytes(cancel ? "CANCEL\n" : "CLOSE\n");
+            byte[] request = Encoding.ASCII.GetBytes(command + "\n");
             var input = guardian.StandardInput.BaseStream;
             if (!input.WriteAsync(request, 0, request.Length).Wait(Remaining())) throw new TimeoutException("Guardian input");
             if (!input.FlushAsync().Wait(Remaining())) throw new TimeoutException("Guardian flush");
-            string reply = GuardianLine(guardian);
+            return GuardianLine(guardian);
+        }
+
+        private string RequestCleanup(Process guardian, bool cancel)
+        {
+            Event(cancel ? "requesting-cancel" : "requesting-close", "");
+            string reply = ExchangeCleanupRequest(guardian, cancel ? "CANCEL" : "CLOSE");
             Require(guardian.WaitForExit(Remaining()) && guardian.ExitCode == 0, "Guardian cleanup failed");
             return reply;
+        }
+
+        private string RequestCloseReceipt(Process guardian, string order)
+        {
+            string nonce = Guid.NewGuid().ToString("N");
+            Event(order + "-close-request", ",\"requestNonce\":\"" + nonce + "\"");
+            string[] reply = ExchangeCleanupRequest(guardian, "CLOSE " + nonce).Split(' ');
+            Require(reply.Length == 3 && reply[0] == "CLOSED" && reply[1] == nonce && Program.IsCanonicalId(reply[2]),
+                "Missing close receipt for this request");
+            Event(order + "-close-receipt", ",\"requestNonce\":\"" + reply[1] + "\",\"receiptId\":\"" + reply[2] + "\"");
+            return reply[2];
+        }
+
+        private void ObserveRepeatedClose(Process guardian, ObservedProcess root, ObservedProcess leaf, ObservedProcess sentinel)
+        {
+            string first = RequestCloseReceipt(guardian, "first");
+            Require(root.WaitForExit(Remaining()) && leaf.WaitForExit(Remaining()) && !sentinel.Exited() && !guardian.HasExited,
+                "Missing independent cleanup observation before repeat close");
+            Event("tree-exited-before-repeat", "");
+            Require(RequestCloseReceipt(guardian, "second") == first, "Repeated close changed the release receipt");
+            Require(guardian.WaitForExit(Remaining()) && guardian.ExitCode == 0, "Guardian did not finish the repeat close");
         }
 
         private void ObserveBlockedInput(Process guardian, ObservedProcess root, ObservedProcess leaf, ObservedProcess sentinel)
@@ -212,7 +238,11 @@ namespace AntiBla.FixtureQualification
                         Require(root.WaitForExit(Remaining()) && !leaf.Exited(), "Leaf must outlive parent");
                         Event("root-exited-leaf-alive", "");
                     }
-                    if (scenario == "blocked-input")
+                    if (scenario == "repeat-close")
+                    {
+                        ObserveRepeatedClose(guardian, root, leaf, sentinelWitness);
+                    }
+                    else if (scenario == "blocked-input")
                     {
                         ObserveBlockedInput(guardian, root, leaf, sentinelWitness);
                     }
@@ -269,7 +299,8 @@ namespace AntiBla.FixtureQualification
         internal static int Run(string scenario, string runId)
         {
             if (scenario != "close" && scenario != "parent-exit" && scenario != "guardian-death" &&
-                scenario != "observer-loss" && scenario != "cancel-before-leaf" && scenario != "blocked-input") return 2;
+                scenario != "observer-loss" && scenario != "cancel-before-leaf" && scenario != "blocked-input" &&
+                scenario != "repeat-close") return 2;
             var controller = new Controller(scenario, runId);
             // Keep the backstop active during failure reporting as well as cleanup.
             using (new Timer(delegate { Environment.Exit(3); }, null, controller.deadlineMs + 10000L, Timeout.Infinite))

@@ -3,13 +3,14 @@ import { fileURLToPath } from 'node:url';
 
 const MAX_BYTES = 16384;
 const maxFileTime = (1n << 64n) - 1n;
-const scenarios = new Set(['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'blocked-input', 'observer-loss']);
+const scenarios = new Set(['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'blocked-input', 'repeat-close', 'observer-loss']);
 const actionsAfterReadiness = {
   close: ['requesting-close'],
   'parent-exit': ['root-exited-leaf-alive', 'requesting-close'],
   'guardian-death': ['terminating-guardian'],
   'observer-loss': ['leaf-witness-disposed', 'requesting-close'],
-  'blocked-input': ['partial-close-read', 'guardian-watchdog-exited']
+  'blocked-input': ['partial-close-read', 'guardian-watchdog-exited'],
+  'repeat-close': ['first-close-request', 'first-close-receipt', 'tree-exited-before-repeat', 'second-close-request', 'second-close-receipt']
 };
 const stringToken = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
 const integerToken = /(?:0|[1-9][0-9]*)/y;
@@ -82,6 +83,7 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
       : ['tree-exited-sentinel-alive', 'fixture-case-observed'])];
   if (lines.length !== expected.length) fail('incomplete or repeated rows');
   let runId, elapsed = -1;
+  let closeNonce, closeReceipt;
   let deadlineMs = expectedScenario === 'blocked-input' ? 45000 : 15000;
   const pids = new Set();
   for (let i = 0; i < lines.length; i++) {
@@ -89,6 +91,17 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
     const processIdentity = i < (startupCancellation ? 2 : 3);
     const required = ['run', 'case', 'event', 'elapsedMs'];
     if (processIdentity) required.push('pid', 'creationFileTime');
+    if (expectedScenario === 'repeat-close' && expected[i].endsWith('-request')) {
+      required.push('requestNonce');
+      if (!/^[0-9a-f]{32}$/.test(row.requestNonce) || row.requestNonce === closeNonce) fail('invalid or reused close nonce');
+      closeNonce = row.requestNonce;
+    }
+    if (expectedScenario === 'repeat-close' && expected[i].endsWith('-receipt')) {
+      required.push('requestNonce', 'receiptId');
+      if (row.requestNonce !== closeNonce || !/^[0-9a-f]{32}$/.test(row.receiptId)) fail('unbound close receipt');
+      if (closeReceipt !== undefined && row.receiptId !== closeReceipt) fail('inconsistent close receipt');
+      closeReceipt = row.receiptId;
+    }
     if (expected[i] === 'guardian-watchdog-exited') required.push('exitCode');
     if (expected[i] === 'cancelled-job-accounted') {
       required.push('totalProcesses', 'activeProcesses');

@@ -156,8 +156,9 @@ namespace AntiBla.FixtureQualification
             Require(path.IndexOf('"') < 0);
             return path;
         }
-        private static string ReadCleanupRequest(Stream input, Stream output, bool confirmPrefix)
+        private static string ReadCleanupRequest(Stream input, Stream output, bool confirmPrefix, out string nonce)
         {
+            nonce = null;
             var word = new StringBuilder(6);
             int next = input.ReadByte();
             if (confirmPrefix)
@@ -170,8 +171,21 @@ namespace AntiBla.FixtureQualification
                 word.Append((char)next);
                 next = input.ReadByte();
             }
-            if (next == '\r') next = input.ReadByte();
             string request = word.ToString();
+            if (request == "CLOSE" && next == ' ')
+            {
+                var token = new char[32];
+                for (int i = 0; i < token.Length; i++)
+                {
+                    int value = input.ReadByte();
+                    Require(value >= 0 && value <= 127);
+                    token[i] = (char)value;
+                }
+                nonce = new string(token);
+                Require(ValidRunId(nonce));
+                next = input.ReadByte();
+            }
+            if (next == '\r') next = input.ReadByte();
             Require(next == '\n' && (request == "CLOSE" || request == "CANCEL"));
             return request;
         }
@@ -279,7 +293,9 @@ namespace AntiBla.FixtureQualification
                 WriteProtocolLine(output, "ROOT " + pi.processId.ToString(CultureInfo.InvariantCulture) + " " + start.ToString(CultureInfo.InvariantCulture));
                 stage = "read-cleanup-request";
                 Require(Remaining(clock) > 0);
-                string request = ReadCleanupRequest(Console.OpenStandardInput(), output, confirmPrefix);
+                Stream input = Console.OpenStandardInput();
+                string nonce;
+                string request = ReadCleanupRequest(input, output, confirmPrefix, out nonce);
 
                 // Only an explicit CLOSE may produce CLOSED. Job membership,
                 // root-handle signal, empty accounting and handle closure are
@@ -301,6 +317,19 @@ namespace AntiBla.FixtureQualification
                 CloseChecked(job); job = null;
                 Require(Remaining(clock) > 0);
                 stage = "publish-closed";
+                if (nonce != null)
+                {
+                    // Only this protocol session survives the close. Its Job and process
+                    // handles are already released, so a retry can only replay the receipt.
+                    string receipt = Guid.NewGuid().ToString("N");
+                    WriteProtocolLine(output, "CLOSED " + nonce + " " + receipt);
+                    stage = "repeat-close";
+                    string secondNonce;
+                    Require(ReadCleanupRequest(input, output, false, out secondNonce) == "CLOSE");
+                    Require(secondNonce != null && secondNonce != nonce && Remaining(clock) > 0);
+                    WriteProtocolLine(output, "CLOSED " + secondNonce + " " + receipt);
+                    return 0;
+                }
                 string reply = request == "CLOSE" ? "CLOSED" : String.Format(CultureInfo.InvariantCulture,
                     "CANCELLED {0} {1}", accounting.TotalProcesses, accounting.ActiveProcesses);
                 WriteProtocolLine(output, reply);

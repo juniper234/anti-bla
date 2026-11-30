@@ -73,7 +73,7 @@ namespace AntiBla.FixtureQualification
             }
         }
 
-        private static bool IsCanonicalId(string value)
+        internal static bool IsCanonicalId(string value)
         {
             Guid id;
             return Guid.TryParseExact(value, "N", out id) && id.ToString("N") == value;

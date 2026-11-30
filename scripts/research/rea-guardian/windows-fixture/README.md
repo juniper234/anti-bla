@@ -33,11 +33,12 @@ Use an isolated Windows x64 environment with a trusted executable namespace and 
 node scripts/research/rea-guardian/windows-fixture/run-guest.mjs --in-disposable-guest
 ```
 
-The runner compiles the fixed sources in a fresh directory, launches each case with a minimal environment, and prints the location of its local evidence. Each case has its own challenge, stdout, stderr and result record. Exit 0 requires observed cleanup in five cases and an explicit unknown leaf outcome in the observer-loss control. An unexpected outcome stops the runner with exit 2.
+The runner compiles the fixed sources in a fresh directory, launches each case with a minimal environment, and prints the location of its local evidence. Each case has its own challenge, stdout, stderr and result record. Exit 0 requires observed cleanup in six cases and an explicit unknown leaf outcome in the observer-loss control. An unexpected outcome stops the runner with exit 2.
 
 | Case | Action | Required observation |
 | --- | --- | --- |
 | `close` | Send the exact close request after readiness. | Guardian acknowledges close and exits successfully. Both tree processes exit. Sentinel survives. |
+| `repeat-close` | Send two sequential close requests to the same guardian. Send the second only after observing the root and leaf exit and the sentinel survive. | The guardian releases its handles on the first request. Both replies echo their own request nonce and return the same release receipt. The sentinel is still alive after the guardian exits. |
 | `parent-exit` | Ask the root to acknowledge and exit first. | Leaf is independently observed alive after root exit, then exits after Job cleanup. Sentinel survives. |
 | `guardian-death` | Terminate only the controller's original guardian process handle. | Guardian exits with the injected code. Both tree processes exit and sentinel survives without an observer keeping the Job open. |
 | `cancel-before-leaf` | Cancel after the root signals that it is waiting for permission to start the leaf. | The guardian reports one process ever assigned to its Job and zero still active. The controller observes the original root exit and the unrelated sentinel survive. |
