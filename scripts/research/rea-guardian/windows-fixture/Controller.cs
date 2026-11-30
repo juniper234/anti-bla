@@ -161,6 +161,26 @@ namespace AntiBla.FixtureQualification
             return total;
         }
 
+        private void RecordJobMembers(Process guardian, uint active, int rootPid, int leafPid, int sentinelPid)
+        {
+            string[] record = GuardianLine(guardian).Split(' ');
+            Require(record.Length == 2 && record[0] == "MEMBERS", "Missing ready Job member list");
+            string[] fields = record[1].Split(',');
+            Require(fields.Length == active && fields.Length <= Program.MaxJobMembers, "Incomplete ready Job member list");
+            var pids = new int[fields.Length];
+            for (int i = 0; i < fields.Length; i++)
+            {
+                int pid;
+                Require(Int32.TryParse(fields[i], NumberStyles.None, Program.Invariant, out pid) &&
+                    pid > 0 && pid.ToString(Program.Invariant) == fields[i] && (i == 0 || pid > pids[i - 1]),
+                    "Invalid or repeated ready Job member");
+                pids[i] = pid;
+            }
+            Event("ready-job-members", ",\"memberPids\":\"" + record[1] + "\"");
+            Require(Array.IndexOf(pids, rootPid) >= 0 && Array.IndexOf(pids, leafPid) >= 0 && Array.IndexOf(pids, sentinelPid) < 0,
+                "Ready Job membership disagrees with fixture witnesses");
+        }
+
         private void ObserveRepeatedClose(Process guardian, ObservedProcess root, ObservedProcess leaf, ObservedProcess sentinel)
         {
             string first = RequestCloseReceipt(guardian, "first");
@@ -272,8 +292,9 @@ namespace AntiBla.FixtureQualification
                     if (scenario == "cancel-after-ready")
                     {
                         uint active;
-                        uint before = RecordJobCounts(ExchangeCleanupRequest(guardian, "STATUS"), "STATUS",
+                        uint before = RecordJobCounts(ExchangeCleanupRequest(guardian, "PIDS"), "STATUS",
                             "ready-job-accounted", out active);
+                        RecordJobMembers(guardian, active, rootPid, leafPid, sentinel.Id);
                         Require(active >= 2 && before >= active && !root.Exited() && !leaf.Exited() && !sentinelWitness.Exited(),
                             "Missing ready processes before cancellation");
                         uint after = RecordJobCounts(RequestCleanup(guardian, true), "CANCELLED", "cancelled-job-accounted", out active);

@@ -7,7 +7,7 @@ const scenarios = new Set(['close', 'parent-exit', 'guardian-death', 'cancel-bef
 const actionsAfterReadiness = {
   close: ['requesting-close'],
   'stale-leaf-identity': ['stale-leaf-identity-rejected', 'tree-alive-after-rejection', 'requesting-close'],
-  'cancel-after-ready': ['ready-job-accounted', 'requesting-cancel', 'cancelled-job-accounted'],
+  'cancel-after-ready': ['ready-job-accounted', 'ready-job-members', 'requesting-cancel', 'cancelled-job-accounted'],
   'parent-exit': ['root-exited-leaf-alive', 'requesting-close'],
   'guardian-death': ['terminating-guardian'],
   'observer-loss': ['leaf-witness-disposed', 'requesting-close'],
@@ -85,9 +85,9 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
       : ['tree-exited-sentinel-alive', 'fixture-case-observed'])];
   if (lines.length !== expected.length) fail('incomplete or repeated rows');
   let runId, elapsed = -1;
-  let closeNonce, closeReceipt, readyJobTotal, leafIdentity;
+  let closeNonce, closeReceipt, readyJobTotal, readyJobActive, leafIdentity;
   let deadlineMs = expectedScenario === 'blocked-input' ? 45000 : 15000;
-  const pids = new Set();
+  const roleByPid = new Map();
   const processKeys = [];
   for (let i = 0; i < lines.length; i++) {
     const row = parseRow(lines[i]);
@@ -119,6 +119,20 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
         fail('ready Job counts');
       }
       readyJobTotal = row.totalProcesses;
+      readyJobActive = row.activeProcesses;
+    }
+    if (expected[i] === 'ready-job-members') {
+      required.push('memberPids');
+      if (typeof row.memberPids !== 'string') fail('ready Job member list');
+      const fields = row.memberPids.split(',');
+      if (fields.length !== readyJobActive || fields.length > 6) fail('ready Job member count');
+      const members = fields.map(Number);
+      for (const [index, pid] of members.entries()) {
+        if (!Number.isInteger(pid) || pid < 1 || pid > 2147483647 || String(pid) !== fields[index] ||
+            (index > 0 && pid <= members[index - 1])) fail('ready Job member PID');
+      }
+      const roles = members.map(pid => roleByPid.get(pid));
+      if (!roles.includes('root-alive') || !roles.includes('leaf-alive') || roles.includes('sentinel-alive')) fail('ready Job membership');
     }
     if (expected[i] === 'cancelled-job-accounted') {
       required.push('totalProcesses', 'activeProcesses');
@@ -137,8 +151,8 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
     }
     elapsed = row.elapsedMs;
     if (processIdentity) {
-      if (!Number.isSafeInteger(row.pid) || row.pid < 1 || row.pid > 2147483647 || pids.has(row.pid)) fail('process identity');
-      pids.add(row.pid);
+      if (!Number.isSafeInteger(row.pid) || row.pid < 1 || row.pid > 2147483647 || roleByPid.has(row.pid)) fail('process identity');
+      roleByPid.set(row.pid, row.event);
       if (typeof row.creationFileTime !== 'string' || !/^[1-9][0-9]{0,19}$/.test(row.creationFileTime) ||
           BigInt(row.creationFileTime) > maxFileTime) fail('creation FILETIME');
       if (caseByProcess) {

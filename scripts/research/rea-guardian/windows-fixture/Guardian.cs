@@ -24,6 +24,7 @@ namespace AntiBla.FixtureQualification
         private const uint ExtendedStartupInfoPresent = 0x00080000;
         private const uint WaitObject0 = 0;
         private const int JobAccounting = 1;
+        private const int JobProcessIdList = 3;
         private const int JobExtendedLimits = 9;
         private const int InsufficientBuffer = 122;
         private const int DeadlineMilliseconds = 30000;
@@ -97,6 +98,9 @@ namespace AntiBla.FixtureQualification
         [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "QueryInformationJobObject")]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool QueryAccounting(OwnedHandle job, int infoClass, out Accounting info, uint size, out uint returned);
+        [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "QueryInformationJobObject")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool QueryProcessIds(OwnedHandle job, int infoClass, [Out] byte[] data, uint size, out uint returned);
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetHandleInformation(IntPtr handle, out uint flags);
@@ -186,8 +190,33 @@ namespace AntiBla.FixtureQualification
                 next = input.ReadByte();
             }
             if (next == '\r') next = input.ReadByte();
-            Require(next == '\n' && (request == "CLOSE" || request == "CANCEL" || request == "STATUS"));
+            Require(next == '\n' && (request == "CLOSE" || request == "CANCEL" || request == "STATUS" || request == "PIDS"));
             return request;
+        }
+        private static string GetJobMembers(OwnedHandle job, Accounting before)
+        {
+            // JOBOBJECT_BASIC_PROCESS_ID_LIST has two DWORD counts followed by ULONG_PTR PIDs.
+            const int header = 8;
+            var data = new byte[header + Program.MaxJobMembers * IntPtr.Size];
+            uint returned;
+            Require(QueryProcessIds(job, JobProcessIdList, data, (uint)data.Length, out returned));
+            uint count = BitConverter.ToUInt32(data, 4);
+            Require(count >= 2 && count <= Program.MaxJobMembers && count == BitConverter.ToUInt32(data, 0));
+            Require(returned >= header + count * IntPtr.Size && returned <= data.Length && count == before.ActiveProcesses);
+            var pids = new int[count];
+            for (int i = 0; i < pids.Length; i++)
+            {
+                ulong value = BitConverter.ToUInt64(data, header + i * IntPtr.Size);
+                Require(value > 0 && value <= Int32.MaxValue);
+                pids[i] = (int)value;
+            }
+            Array.Sort(pids);
+            for (int i = 1; i < pids.Length; i++) Require(pids[i] != pids[i - 1]);
+            Accounting after;
+            uint bytes = (uint)Marshal.SizeOf(typeof(Accounting));
+            Require(QueryAccounting(job, JobAccounting, out after, bytes, out returned) && returned == bytes);
+            Require(before.TotalProcesses == after.TotalProcesses && before.ActiveProcesses == after.ActiveProcesses);
+            return String.Join(",", Array.ConvertAll(pids, pid => pid.ToString(CultureInfo.InvariantCulture)));
         }
         private static void WriteProtocolLine(Stream output, string line)
         {
@@ -296,7 +325,7 @@ namespace AntiBla.FixtureQualification
                 Stream input = Console.OpenStandardInput();
                 string nonce;
                 string request = ReadCleanupRequest(input, output, confirmPrefix, out nonce);
-                if (request == "STATUS")
+                if (request == "STATUS" || request == "PIDS")
                 {
                     // Snapshot this Job while the ready tree is still waiting. The
                     // controller must send CANCEL before any cleanup takes place.
@@ -306,6 +335,11 @@ namespace AntiBla.FixtureQualification
                     Require(QueryAccounting(job, JobAccounting, out beforeCancel, bytes, out returned) && returned == bytes);
                     WriteProtocolLine(output, String.Format(CultureInfo.InvariantCulture,
                         "STATUS {0} {1}", beforeCancel.TotalProcesses, beforeCancel.ActiveProcesses));
+                    if (request == "PIDS")
+                    {
+                        stage = "pre-cancel-members";
+                        WriteProtocolLine(output, "MEMBERS " + GetJobMembers(job, beforeCancel));
+                    }
                     request = ReadCleanupRequest(input, output, false, out nonce);
                     Require(request == "CANCEL");
                 }

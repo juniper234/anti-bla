@@ -14,6 +14,8 @@ namespace AntiBla.FixtureQualification
     {
         internal static readonly string Image = Assembly.GetExecutingAssembly().Location;
         internal const int FixtureLifetimeMs = 90000;
+        // Six decimal PIDs and the MEMBERS prefix fit in the 80-byte protocol record.
+        internal const int MaxJobMembers = 6;
         internal static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
         [DllImport("kernel32.dll", SetLastError = true)]

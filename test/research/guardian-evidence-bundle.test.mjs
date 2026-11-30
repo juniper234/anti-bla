@@ -34,7 +34,7 @@ function transcript(scenario, challenge) {
   }
   if (scenario === 'cancel-after-ready') {
     events = ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready', 'ready-job-accounted',
-      'requesting-cancel', 'cancelled-job-accounted', 'tree-exited-sentinel-alive', 'fixture-case-observed'];
+      'ready-job-members', 'requesting-cancel', 'cancelled-job-accounted', 'tree-exited-sentinel-alive', 'fixture-case-observed'];
   }
   const blockedTimes = [10, 20, 30, 40, 50, 30050, 30060, 30070];
   // Adjacent trials reuse PIDs one FILETIME tick apart, above Number's exact range.
@@ -46,6 +46,7 @@ function transcript(scenario, challenge) {
     ...(event === 'stale-leaf-identity-rejected'
       ? { pid: 333, claimedCreationFileTime: String(firstCreation + 1n), observedCreationFileTime: String(firstCreation + 2n) } : {}),
     ...(event === 'ready-job-accounted' ? { totalProcesses: 3, activeProcesses: 3 } : {}),
+    ...(event === 'ready-job-members' ? { memberPids: '111,333,444' } : {}),
     ...(event === 'cancelled-job-accounted' ? { totalProcesses: scenario === 'cancel-after-ready' ? 3 : 1, activeProcesses: 0 } : {}),
     ...(event === 'guardian-watchdog-exited' ? { exitCode: 124 } : {}),
     ...(event.startsWith('first-close-') ? { requestNonce: 'a'.repeat(32) } : {}),
@@ -152,6 +153,43 @@ test('cancellation after readiness requires a witnessed tree and unchanged cumul
     trial.stdoutSha256 = sha256(changed);
     save(dir, 'cases.json', receipt);
     assert.throws(() => verifyEvidenceBundle(dir, identity));
+  }
+});
+
+test('a cancellation receipt must place the witnessed root and leaf inside the ready Job and the sentinel outside', t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  const trial = receipt.cases.find(row => row.scenario === 'cancel-after-ready');
+  const file = path.join(dir, trial.scenario + '.jsonl'), original = readFileSync(file, 'utf8');
+  // The old count-only receipt and every altered list retain valid stream hashes.
+  for (const memberPids of [undefined, '333,444,555', '111,444,555', '111,222,333', '111,333',
+    '111,333,333', '333,111,444', '0111,333,444', '111,333,2147483648', '111,333,4e2', 333]) {
+    let rows = original.trimEnd().split('\r\n').map(line => JSON.parse(line));
+    if (memberPids === undefined) rows = rows.filter(row => row.event !== 'ready-job-members');
+    else rows.find(row => row.event === 'ready-job-members').memberPids = memberPids;
+    const changed = rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n';
+    writeFileSync(file, changed);
+    trial.stdoutSha256 = sha256(changed);
+    save(dir, 'cases.json', receipt);
+    assert.throws(() => verifyEvidenceBundle(dir, identity), /Invalid fixture events/);
+  }
+});
+
+test('ready Job membership accepts two through six observed PIDs and rejects an oversized complete list', t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  const trial = receipt.cases.find(row => row.scenario === 'cancel-after-ready');
+  const file = path.join(dir, trial.scenario + '.jsonl'), original = readFileSync(file, 'utf8');
+  const pids = [111, 333, 444, 555, 666, 777, 888];
+  for (let count = 2; count <= pids.length; count++) {
+    const rows = original.trimEnd().split('\r\n').map(line => JSON.parse(line));
+    Object.assign(rows.find(row => row.event === 'ready-job-accounted'), { activeProcesses: count, totalProcesses: count });
+    rows.find(row => row.event === 'ready-job-members').memberPids = pids.slice(0, count).join(',');
+    rows.find(row => row.event === 'cancelled-job-accounted').totalProcesses = count;
+    const changed = rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n';
+    writeFileSync(file, changed);
+    trial.stdoutSha256 = sha256(changed);
+    save(dir, 'cases.json', receipt);
+    if (count <= 6) assert.doesNotThrow(() => verifyEvidenceBundle(dir, identity));
+    else assert.throws(() => verifyEvidenceBundle(dir, identity), /ready Job member count/);
   }
 });
 
