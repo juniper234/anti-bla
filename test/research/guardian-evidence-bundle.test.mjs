@@ -37,12 +37,14 @@ function transcript(scenario, challenge) {
       'requesting-cancel', 'cancelled-job-accounted', 'tree-exited-sentinel-alive', 'fixture-case-observed'];
   }
   const blockedTimes = [10, 20, 30, 40, 50, 30050, 30060, 30070];
+  // Adjacent trials reuse PIDs one FILETIME tick apart, above Number's exact range.
+  const firstCreation = 134405130983161840n + BigInt(scenarios.indexOf(scenario));
   const rows = events.map((event, index) => ({ run: challenge, case: scenario, event,
     elapsedMs: scenario === 'blocked-input' ? blockedTimes[index] : index * 2,
     ...(['root-alive', 'sentinel-alive', 'leaf-alive'].includes(event)
-      ? { pid: [111, 222, 333][index], creationFileTime: String(134405130983161840n + BigInt(index)) } : {}),
+      ? { pid: [111, 222, 333][index], creationFileTime: String(firstCreation + BigInt(index)) } : {}),
     ...(event === 'stale-leaf-identity-rejected'
-      ? { pid: 333, claimedCreationFileTime: '134405130983161841', observedCreationFileTime: '134405130983161842' } : {}),
+      ? { pid: 333, claimedCreationFileTime: String(firstCreation + 1n), observedCreationFileTime: String(firstCreation + 2n) } : {}),
     ...(event === 'ready-job-accounted' ? { totalProcesses: 3, activeProcesses: 3 } : {}),
     ...(event === 'cancelled-job-accounted' ? { totalProcesses: scenario === 'cancel-after-ready' ? 3 : 1, activeProcesses: 0 } : {}),
     ...(event === 'guardian-watchdog-exited' ? { exitCode: 124 } : {}),
@@ -89,15 +91,35 @@ test('accepts a CRLF run receipt as written on Windows', async t => {
   assert.equal(result.cases.length, 9);
 });
 
+for (const [scenario, role] of [['cancel-before-leaf', 'root-alive'], ['observer-loss', 'leaf-alive']]) {
+  test(`rejects a process identity copied from close into ${scenario} even after rehashing`, t => {
+    const dir = bundle(t), receipt = read(dir, 'cases.json');
+    const source = JSON.parse(readFileSync(path.join(dir, 'close.jsonl'), 'utf8').split('\n')[0]);
+    const trial = receipt.cases.find(row => row.scenario === scenario);
+    const file = path.join(dir, scenario + '.jsonl');
+    const rows = readFileSync(file, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+    // Keep all PIDs distinct inside this transcript, including for a cross-role copy.
+    rows.find(row => row.event === 'root-alive').pid = 777;
+    Object.assign(rows.find(row => row.event === role), { pid: source.pid, creationFileTime: source.creationFileTime });
+    const changed = rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n';
+    writeFileSync(file, changed);
+    trial.stdoutSha256 = sha256(changed);
+    save(dir, 'cases.json', receipt);
+    assert.throws(() => verifyEvidenceBundle(dir, identity), /process identity.*close.*reused/i);
+  });
+}
+
 test('a stale identity refusal must match the live leaf and its exact Windows creation time', t => {
   const dir = bundle(t), receipt = read(dir, 'cases.json');
   const trial = receipt.cases.find(row => row.scenario === 'stale-leaf-identity');
   const file = path.join(dir, trial.scenario + '.jsonl'), original = readFileSync(file, 'utf8');
+  const leaf = original.trimEnd().split('\r\n').map(line => JSON.parse(line)).find(row => row.event === 'leaf-alive');
+  const staleTime = String(BigInt(leaf.creationFileTime) - 1n);
   for (const [event, update] of [
     ['stale-leaf-identity-rejected', { pid: 222 }],
-    ['stale-leaf-identity-rejected', { observedCreationFileTime: '134405130983161841' }],
-    ['stale-leaf-identity-rejected', { claimedCreationFileTime: '134405130983161842' }],
-    ['stale-leaf-identity-rejected', { claimedCreationFileTime: '0134405130983161841' }],
+    ['stale-leaf-identity-rejected', { observedCreationFileTime: staleTime }],
+    ['stale-leaf-identity-rejected', { claimedCreationFileTime: leaf.creationFileTime }],
+    ['stale-leaf-identity-rejected', { claimedCreationFileTime: '0' + staleTime }],
     ['stale-leaf-identity-rejected', { event: 'fixture-case-unknown' }],
     ['tree-alive-after-rejection', { event: 'requesting-close' }]
   ]) {

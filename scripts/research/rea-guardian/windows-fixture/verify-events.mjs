@@ -66,8 +66,8 @@ function parseRow(line) {
 
 /** Check one complete controller JSONL transcript. It proves only the shape of
  * supplied bytes, not process identity, guest isolation, or event authenticity.
- * Repeated invocations have no replay state; caller must bind a fresh run ID. */
-export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
+ * A suite caller supplies a fresh map for the sequential cases on one guest. */
+export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, caseByProcess) {
   if (!scenarios.has(expectedScenario)) fail('unsupported scenario');
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > MAX_BYTES) fail('byte size');
   let input;
@@ -88,6 +88,7 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
   let closeNonce, closeReceipt, readyJobTotal, leafIdentity;
   let deadlineMs = expectedScenario === 'blocked-input' ? 45000 : 15000;
   const pids = new Set();
+  const processKeys = [];
   for (let i = 0; i < lines.length; i++) {
     const row = parseRow(lines[i]);
     const processIdentity = i < (startupCancellation ? 2 : 3);
@@ -140,10 +141,16 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
       pids.add(row.pid);
       if (typeof row.creationFileTime !== 'string' || !/^[1-9][0-9]{0,19}$/.test(row.creationFileTime) ||
           BigInt(row.creationFileTime) > maxFileTime) fail('creation FILETIME');
+      if (caseByProcess) {
+        const key = `${row.pid}/${row.creationFileTime}`;
+        if (caseByProcess.has(key)) fail(`process identity ${key} from ${caseByProcess.get(key)} reused in ${expectedScenario}`);
+        processKeys.push(key);
+      }
       if (row.event === 'leaf-alive') leafIdentity = row;
     }
   }
   if (expectedRunId !== undefined && runId !== expectedRunId) fail('transcript belongs to another invocation');
+  for (const key of processKeys) caseByProcess.set(key, expectedScenario);
   return Object.freeze({ schema: 'anti-bla.fixture-events-diagnostic/1', scenario: expectedScenario, runId,
     events: lines.length, elapsedMs: elapsed, status: 'observed-format-only', authenticated: false,
     releaseAuthority: false, admissionAuthority: false });

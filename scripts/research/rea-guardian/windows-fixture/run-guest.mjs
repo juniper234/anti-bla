@@ -32,6 +32,7 @@ function run() {
   const summary = { scope: 'fixed-fixture-only', fixtureSha256: receipt.fixtureSha256, cases,
     providerAdmitted: false, isolationQualified: false, evidenceDirectory: parent };
   console.log('Fixture evidence directory: ' + parent);
+  const caseByProcess = new Map();
   try {
     for (const status of cases) {
       status.result = 'unknown';
@@ -50,7 +51,7 @@ function run() {
       if (outcome.error || outcome.signal || outcome.status !== (observerLost ? 4 : 0) || stderr.length) {
         throw new Error('Controller did not return the expected exit for ' + scenario);
       }
-      verifyFixtureEvents(stdout, scenario, status.challenge);
+      verifyFixtureEvents(stdout, scenario, status.challenge, caseByProcess);
       if (digest(readFileSync(exe)) !== receipt.fixtureSha256) throw new Error('Fixture image changed during the case');
       status.result = observerLost ? 'unknown' : 'fixture-case-observed';
     }

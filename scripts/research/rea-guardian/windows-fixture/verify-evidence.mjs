@@ -58,6 +58,7 @@ export function verifyEvidenceBundle(directory, identity) {
   assert.deepEqual(summary.cases.map(row => row.scenario), scenarios);
   assert.equal(new Set(summary.cases.map(row => row.challenge)).size, scenarios.length, 'Reused case challenge');
 
+  const caseByProcess = new Map();
   const cases = summary.cases.map(row => {
     const stdout = readEvidence(directory, row.scenario + '.jsonl');
     const stderr = readEvidence(directory, row.scenario + '.stderr');
@@ -70,7 +71,7 @@ export function verifyEvidenceBundle(directory, identity) {
     assert.equal(stderr.length, 0, 'Unexpected controller error output');
     assert.equal(hash(stderr), row.stderrSha256);
     assert.equal(hash(stdout), row.stdoutSha256);
-    const verified = verifyFixtureEvents(stdout, row.scenario, row.challenge);
+    const verified = verifyFixtureEvents(stdout, row.scenario, row.challenge, caseByProcess);
     return { scenario: row.scenario, result: row.result, events: verified.events, elapsedMs: verified.elapsedMs };
   });
   return { scope: 'fixed-fixture-only', runId, attempt, commit, imageVersion: run.imageVersion,
