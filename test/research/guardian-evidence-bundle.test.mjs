@@ -1,0 +1,156 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { verifyEvidenceBundle } from '../../scripts/research/rea-guardian/windows-fixture/verify-evidence.mjs';
+
+const identity = Object.freeze({ runId: '123', attempt: '1', commit: 'a'.repeat(40) });
+const scenarios = ['close', 'parent-exit', 'guardian-death'];
+const sources = ['Guardian.cs', 'Observer.cs', 'Controller.cs', 'Program.cs', 'ObserverSelfCheck.cs'];
+const fixtureSha256 = 'b'.repeat(64);
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+const json = value => Buffer.from(JSON.stringify(value, null, 2) + '\n');
+const read = (dir, name) => JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
+const save = (dir, name, value) => writeFileSync(path.join(dir, name), json(value));
+
+function transcript(scenario, challenge) {
+  const events = ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
+    ...(scenario === 'parent-exit' ? ['root-exited-leaf-alive'] : []),
+    scenario === 'guardian-death' ? 'terminating-guardian' : 'requesting-close',
+    'tree-exited-sentinel-alive', 'fixture-case-observed'];
+  const rows = events.map((event, index) => ({ run: challenge, case: scenario, event, elapsedMs: index * 2,
+    ...(index < 3 ? { pid: [111, 222, 333][index], creationFileTime: String(10000000 + index) } : {}) }));
+  return Buffer.from(rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n');
+}
+
+function bundle(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'anti-bla-evidence-test-'));
+  const relative = path.relative(path.resolve(tmpdir()), path.resolve(dir));
+  assert.ok(relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sourceHashes = Object.fromEntries(sources.map(name => [name, sha256(readFileSync(
+    new URL(`../../scripts/research/rea-guardian/windows-fixture/${name}`, import.meta.url)))]));
+  save(dir, 'run.json', { ...identity, imageOS: 'win22', imageVersion: '20261123.376.1' });
+  save(dir, 'build.json', { scope: 'fixed-fixture-build', compilerSha256: 'c'.repeat(64), sources: sourceHashes,
+    fixtureSha256, observerCheck: 'self-check-passed', liveTreeRun: false });
+  const cases = scenarios.map((scenario, index) => {
+    const challenge = String(index + 1).repeat(32), stdout = transcript(scenario, challenge), stderr = Buffer.alloc(0);
+    writeFileSync(path.join(dir, `${scenario}.jsonl`), stdout);
+    writeFileSync(path.join(dir, `${scenario}.stderr`), stderr);
+    return { scenario, result: 'fixture-case-observed', challenge, exit: 0, signal: null,
+      stdoutSha256: sha256(stdout), stderrSha256: sha256(stderr), spawnError: null };
+  });
+  save(dir, 'cases.json', { scope: 'fixed-fixture-only', fixtureSha256, cases, providerAdmitted: false,
+    isolationQualified: false, evidenceDirectory: 'D:\\a\\_temp\\anti-bla-123-1\\fixed-tree-ABC123' });
+  return dir;
+}
+
+test('accepts a complete synthetic fixture-only bundle', async t => {
+  const result = await verifyEvidenceBundle(bundle(t), identity);
+  assert.ok(Array.isArray(result.cases));
+  assert.equal(result.cases.length, 3);
+});
+
+test('accepts a CRLF run receipt as written on Windows', async t => {
+  const dir = bundle(t), file = path.join(dir, 'run.json');
+  writeFileSync(file, readFileSync(file, 'utf8').replaceAll('\n', '\r\n'));
+  const result = await verifyEvidenceBundle(dir, identity);
+  assert.equal(result.cases.length, 3);
+});
+
+test('rejects a source hash that differs from the adjacent C# source', async t => {
+  const dir = bundle(t), receipt = read(dir, 'build.json');
+  receipt.sources['Guardian.cs'] = 'd'.repeat(64);
+  save(dir, 'build.json', receipt);
+  await assert.rejects(async () => verifyEvidenceBundle(dir, identity));
+});
+
+test('rejects changed transcript bytes even when the JSONL remains valid', async t => {
+  const dir = bundle(t), file = path.join(dir, 'close.jsonl');
+  const changed = readFileSync(file, 'utf8').replace('"elapsedMs":0', '"elapsedMs":1');
+  writeFileSync(file, changed);
+  await assert.rejects(async () => verifyEvidenceBundle(dir, identity));
+});
+
+test('rejects nonempty stderr even when its recorded digest agrees', async t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json'), stderr = Buffer.from('unexpected failure\n');
+  writeFileSync(path.join(dir, 'close.stderr'), stderr);
+  receipt.cases[0].stderrSha256 = sha256(stderr);
+  save(dir, 'cases.json', receipt);
+  await assert.rejects(async () => verifyEvidenceBundle(dir, identity));
+});
+
+test('rejects a fixture image hash inconsistent between build and cases', async t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  receipt.fixtureSha256 = 'f'.repeat(64);
+  save(dir, 'cases.json', receipt);
+  await assert.rejects(async () => verifyEvidenceBundle(dir, identity));
+});
+
+test('rejects an evidence path belonging to another run', async t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  receipt.evidenceDirectory = 'D:\\a\\_temp\\anti-bla-124-1\\fixed-tree-ABC123';
+  save(dir, 'cases.json', receipt);
+  await assert.rejects(async () => verifyEvidenceBundle(dir, identity));
+});
+
+for (const name of ['build.json', 'cases.json', 'run.json', ...scenarios.flatMap(s => [`${s}.jsonl`, `${s}.stderr`])]) {
+  test(`rejects missing ${name}`, async t => {
+    const dir = bundle(t);
+    unlinkSync(path.join(dir, name));
+    await assert.rejects(async () => verifyEvidenceBundle(dir, identity));
+  });
+}
+
+test('rejects swapped trial transcripts even when their recorded byte hashes are updated', async t => {
+  const dir = bundle(t), a = readFileSync(path.join(dir, 'close.jsonl')), b = readFileSync(path.join(dir, 'parent-exit.jsonl'));
+  writeFileSync(path.join(dir, 'close.jsonl'), b);
+  writeFileSync(path.join(dir, 'parent-exit.jsonl'), a);
+  const receipt = read(dir, 'cases.json');
+  receipt.cases[0].stdoutSha256 = sha256(b);
+  receipt.cases[1].stdoutSha256 = sha256(a);
+  save(dir, 'cases.json', receipt);
+  await assert.rejects(async () => verifyEvidenceBundle(dir, identity));
+});
+
+test('rejects a reused case challenge even when the transcript and digest agree', async t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  receipt.cases[1].challenge = receipt.cases[0].challenge;
+  const changed = transcript('parent-exit', receipt.cases[1].challenge);
+  writeFileSync(path.join(dir, 'parent-exit.jsonl'), changed);
+  receipt.cases[1].stdoutSha256 = sha256(changed);
+  save(dir, 'cases.json', receipt);
+  await assert.rejects(async () => verifyEvidenceBundle(dir, identity));
+});
+
+test('rejects a run receipt bound to a different commit', async t => {
+  const dir = bundle(t), receipt = read(dir, 'run.json');
+  receipt.commit = 'e'.repeat(40);
+  save(dir, 'run.json', receipt);
+  await assert.rejects(async () => verifyEvidenceBundle(dir, identity));
+});
+
+test('rejects duplicate run identity keys even when the last commit matches', async t => {
+  const dir = bundle(t), file = path.join(dir, 'run.json');
+  const source = readFileSync(file, 'utf8');
+  writeFileSync(file, source.replace(`"commit": "${identity.commit}"`, `"commit": "${'e'.repeat(40)}",\n  "commit": "${identity.commit}"`));
+  await assert.rejects(async () => verifyEvidenceBundle(dir, identity));
+});
+
+for (const field of ['providerAdmitted', 'isolationQualified']) {
+  test(`rejects false ${field} elevation`, async t => {
+    const dir = bundle(t), receipt = read(dir, 'cases.json');
+    receipt[field] = true;
+    save(dir, 'cases.json', receipt);
+    await assert.rejects(async () => verifyEvidenceBundle(dir, identity));
+  });
+}
+
+test('rejects a build receipt claiming a live tree run', async t => {
+  const dir = bundle(t), receipt = read(dir, 'build.json');
+  receipt.liveTreeRun = true;
+  save(dir, 'build.json', receipt);
+  await assert.rejects(async () => verifyEvidenceBundle(dir, identity));
+});

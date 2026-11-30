@@ -12,12 +12,14 @@ function run() {
       process.argv[2] !== '--in-disposable-guest') {
     throw new Error('Use 64-bit Windows in an independently verified disposable guest.');
   }
-  const { directory: parent, env, exe, receipt } = buildFixture(tmpdir(), true);
   if (process.env.GITHUB_ACTIONS === 'true') {
     if (process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || process.env.GITHUB_REPOSITORY !== 'juniper234/anti-bla' ||
         process.env.GITHUB_REF !== 'refs/heads/qa/windows-fixed-tree' || process.env.GITHUB_EVENT_NAME !== 'push') {
       throw new Error('The fixed tree requires the dedicated hosted QA job.');
     }
+  }
+  const { directory: parent, env, exe, receipt } = buildFixture(tmpdir(), true);
+  if (process.env.GITHUB_ACTIONS === 'true') {
     const powershell = path.join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const script = fileURLToPath(new URL('./restrict-hosted-fixture.ps1', import.meta.url));
     const policy = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-File', script, exe],

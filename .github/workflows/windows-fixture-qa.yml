@@ -25,30 +25,84 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
               $env:RUNNER_ARCH -ne 'X64' -or !$env:ImageOS -or !$env:ImageVersion -or
-              $env:GITHUB_REPOSITORY -ne 'juniper234/anti-bla' -or $env:GITHUB_REF -ne 'refs/heads/qa/windows-fixed-tree' -or
-              (git rev-parse HEAD) -ne $env:GITHUB_SHA -or (git status --porcelain)) {
+              $env:GITHUB_REPOSITORY -ne 'juniper234/anti-bla' -or $env:GITHUB_REF -ne 'refs/heads/qa/windows-fixed-tree') {
             throw 'Runner, image or source revision did not match the dedicated QA job.'
+          }
+          $revision = @(git rev-parse HEAD)
+          if ($LASTEXITCODE -ne 0 -or $revision.Count -ne 1 -or $revision[0] -ne $env:GITHUB_SHA) {
+            throw 'Git could not verify the checked-out revision.'
+          }
+          $changes = @(git status --porcelain)
+          if ($LASTEXITCODE -ne 0 -or $changes.Count -ne 0) {
+            throw 'Git could not verify a clean worktree.'
           }
           Write-Output "Run $env:GITHUB_RUN_ID attempt $env:GITHUB_RUN_ATTEMPT at $env:GITHUB_SHA on $env:ImageOS $env:ImageVersion"
           $root = Join-Path $env:RUNNER_TEMP "anti-bla-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Path $root | Out-Null
           $env:TEMP = $env:TMP = $root
-          node --test test/research/guardian-fixture-events.test.mjs
+          node --test test/research/guardian-fixture-events.test.mjs test/research/guardian-hosted-guard.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Transcript tests failed.' }
           try {
             node scripts/research/rea-guardian/windows-fixture/run-guest.mjs --in-disposable-guest
             if ($LASTEXITCODE -ne 0) { throw 'The live fixture did not complete all three cases.' }
           } finally {
+            $exportDir = Join-Path $env:RUNNER_TEMP 'fixed-tree-evidence'
+            New-Item -ItemType Directory -Path $exportDir | Out-Null
+            @{
+              runId = $env:GITHUB_RUN_ID
+              attempt = $env:GITHUB_RUN_ATTEMPT
+              commit = $env:GITHUB_SHA
+              imageOS = $env:ImageOS
+              imageVersion = $env:ImageVersion
+            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $exportDir 'run.json') -Encoding utf8NoBOM
             $names = @('build.json', 'cases.json', 'close.jsonl', 'close.stderr', 'parent-exit.jsonl',
               'parent-exit.stderr', 'guardian-death.jsonl', 'guardian-death.stderr')
-            foreach ($directory in (Get-ChildItem -LiteralPath $root -Filter 'fixed-tree-*' -Directory)) {
+            $directories = @(Get-ChildItem -LiteralPath $root -Filter 'fixed-tree-*' -Directory)
+            if ($directories.Count -gt 1) { throw 'Ambiguous fixture evidence directories.' }
+            foreach ($directory in $directories) {
               foreach ($name in $names) {
                 $file = Join-Path $directory.FullName $name
                 if (Test-Path -LiteralPath $file -PathType Leaf) {
                   $bytes = [IO.File]::ReadAllBytes($file)
                   if ($bytes.Length -gt 32768) { throw "Unexpected evidence size for $name." }
+                  [IO.File]::WriteAllBytes((Join-Path $exportDir $name), $bytes)
                   Write-Output ("Evidence {0} base64 {1}" -f $name,[Convert]::ToBase64String($bytes))
                 }
               }
             }
           }
+      - name: Retain fixture receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fixed-tree-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fixed-tree-evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+  verify-evidence:
+    name: Verify Windows receipts on Linux
+    needs: fixed-tree
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.22.1
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fixed-tree-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fixed-tree-evidence/
+      - name: Test verifier and check this run
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --test test/research/guardian-evidence-bundle.test.mjs
+          node scripts/research/rea-guardian/windows-fixture/verify-evidence.mjs \
+            "$RUNNER_TEMP/fixed-tree-evidence" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA"
