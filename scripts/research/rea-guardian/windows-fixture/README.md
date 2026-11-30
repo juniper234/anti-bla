@@ -43,6 +43,8 @@ The runner compiles the fixed sources in a fresh directory, launches each case w
 | `cancel-before-leaf` | Cancel after the root signals that it is waiting for permission to start the leaf. | The guardian reports one process ever assigned to its Job and zero still active. The controller observes the original root exit and the unrelated sentinel survive. |
 | `observer-loss` | Dispose the leaf's read-only witness handle after readiness, then close the guardian normally. | The root exits and the sentinel survives. Reading the disposed handle fails. The controller records the leaf outcome as unknown and exits 4 after cleanup. |
 
+The first startup-cancellation trial reported two processes ever assigned to the Job and zero active at cleanup. That run remains unknown because the second process was unidentified. The root uses a named pipe for all communication and now launches without a console. Each trial must still establish exactly one total process before startup cancellation can pass. [Initial cancellation run](https://github.com/juniper234/anti-bla/actions/runs/46413091065) · [Windows process creation flags](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags)
+
 The current matrix covers a benign fixture in one Windows environment. Production REA admission still needs loaded-image and entrypoint binding, independent environment qualification, controller or witness loss, cancellation during startup, blocked I/O, and genuine two-pin provider tests. A serialized transcript cannot authorize a provider or a benchmark result.
 
 ## GitHub-hosted fixture QA

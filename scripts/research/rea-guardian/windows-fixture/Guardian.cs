@@ -20,7 +20,7 @@ namespace AntiBla.FixtureQualification
         private const uint SilentBreakaway = 0x1000;
         private const uint InheritHandle = 0x1;
         private const uint CreateSuspended = 0x00000004;
-        private const uint CreateNoWindow = 0x08000000;
+        private const uint DetachedProcess = 0x00000008;
         private const uint ExtendedStartupInfoPresent = 0x00080000;
         private const uint WaitObject0 = 0;
         private const int JobAccounting = 1;
@@ -246,8 +246,9 @@ namespace AntiBla.FixtureQualification
                 var command = new StringBuilder("\"" + executable + "\" root " + runId);
                 stage = "create-suspended-root";
                 Require(Remaining(clock) > 0);
+                // The fixed root uses its private pipe for all I/O and needs no console.
                 bool created = CreateProcessW(executable, command, IntPtr.Zero, IntPtr.Zero, false,
-                    CreateSuspended | CreateNoWindow | ExtendedStartupInfoPresent, IntPtr.Zero, null, ref startup, out pi);
+                    CreateSuspended | DetachedProcess | ExtendedStartupInfoPresent, IntPtr.Zero, null, ref startup, out pi);
                 // Output handles are not authority on API failure. Never close
                 // undefined values that could name an unrelated live handle.
                 if (!created) pi = new ProcessInformation();
