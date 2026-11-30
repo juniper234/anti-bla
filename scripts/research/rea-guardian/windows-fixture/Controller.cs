@@ -286,8 +286,11 @@ namespace AntiBla.FixtureQualification
                         var ack = new byte[1];
                         ReadExact(pipe, ack);
                         Require(ack[0] == 'A', "Missing parent exit acknowledgement");
+                        Event("root-exit-acknowledged", "");
                         Require(root.WaitForExit(Remaining()) && !leaf.Exited(), "Leaf must outlive parent");
-                        Event("root-exited-leaf-alive", "");
+                        uint exitCode = root.ExitCode();
+                        Event("root-exited-leaf-alive", ",\"exitCode\":" + exitCode.ToString(Program.Invariant));
+                        Require(exitCode == Program.CooperativeRootExitCode, "Unexpected parent exit code");
                     }
                     if (scenario == "cancel-after-ready")
                     {

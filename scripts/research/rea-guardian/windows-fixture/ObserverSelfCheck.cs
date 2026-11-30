@@ -21,6 +21,7 @@ namespace AntiBla.FixtureQualification
                 using (var witness = ObservedProcess.Capture(self.Id, birth))
                 {
                     if (witness.Exited() || witness.WaitForExit(5)) throw new InvalidOperationException("Self reported as exited");
+                    Expect<InvalidOperationException>(delegate { witness.ExitCode(); });
                     Expect<ArgumentOutOfRangeException>(delegate { witness.WaitForExit(-1); });
                     Expect<ArgumentOutOfRangeException>(delegate { witness.WaitForExit(120001); });
                     Expect<ProcessCreationMismatchException>(delegate { ObservedProcess.Capture(self.Id, birth + 1).Dispose(); });
@@ -28,6 +29,7 @@ namespace AntiBla.FixtureQualification
                     Expect<ArgumentOutOfRangeException>(delegate { ObservedProcess.Capture(self.Id, 0).Dispose(); });
                     witness.Dispose();
                     Expect<ObjectDisposedException>(delegate { witness.Exited(); });
+                    Expect<ObjectDisposedException>(delegate { witness.ExitCode(); });
                 }
             }
             Console.WriteLine("Read-only self-observation and identity, timeout and disposal controls passed.");

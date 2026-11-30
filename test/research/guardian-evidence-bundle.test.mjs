@@ -20,7 +20,7 @@ function transcript(scenario, challenge) {
     ? ['root-alive', 'sentinel-alive', 'root-awaiting-leaf-permission', 'requesting-cancel', 'cancelled-job-accounted',
       'root-exited-sentinel-alive', 'fixture-case-observed']
     : ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
-    ...(scenario === 'parent-exit' ? ['root-exited-leaf-alive'] : []),
+    ...(scenario === 'parent-exit' ? ['root-exit-acknowledged', 'root-exited-leaf-alive'] : []),
     ...(scenario === 'observer-loss' ? ['leaf-witness-disposed'] : []),
     ...(scenario === 'stale-leaf-identity' ? ['stale-leaf-identity-rejected', 'tree-alive-after-rejection'] : []),
     ...(scenario === 'blocked-input' ? ['partial-close-read', 'guardian-watchdog-exited']
@@ -49,6 +49,7 @@ function transcript(scenario, challenge) {
     ...(event === 'ready-job-members' ? { memberPids: '111,333,444' } : {}),
     ...(event === 'cancelled-job-accounted' ? { totalProcesses: scenario === 'cancel-after-ready' ? 3 : 1, activeProcesses: 0 } : {}),
     ...(event === 'guardian-watchdog-exited' ? { exitCode: 124 } : {}),
+    ...(event === 'root-exited-leaf-alive' ? { exitCode: 23 } : {}),
     ...(event.startsWith('first-close-') ? { requestNonce: 'a'.repeat(32) } : {}),
     ...(event.startsWith('second-close-') ? { requestNonce: 'b'.repeat(32) } : {}),
     ...(event.endsWith('-receipt') ? { receiptId: 'c'.repeat(32) } : {}) }));
@@ -83,6 +84,23 @@ test('accepts a complete synthetic fixture-only bundle', async t => {
   assert.ok(Array.isArray(result.cases));
   assert.equal(result.cases.length, 9);
   assert.equal(result.cases.at(-1).result, 'unknown');
+});
+
+test('parent exit requires both the pipe acknowledgment and the witnessed cooperative exit code', t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  const trial = receipt.cases.find(row => row.scenario === 'parent-exit');
+  const file = path.join(dir, 'parent-exit.jsonl'), original = readFileSync(file, 'utf8');
+  for (const [acknowledged, exitCode] of [[false, undefined], [false, 23], [true, undefined],
+    [true, 0], [true, 2], [true, 3], [true, 259], [true, '23']]) {
+    let rows = original.trimEnd().split('\r\n').map(line => JSON.parse(line));
+    if (!acknowledged) rows = rows.filter(row => row.event !== 'root-exit-acknowledged');
+    rows.find(row => row.event === 'root-exited-leaf-alive').exitCode = exitCode;
+    const changed = rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n';
+    writeFileSync(file, changed);
+    trial.stdoutSha256 = sha256(changed);
+    save(dir, 'cases.json', receipt);
+    assert.throws(() => verifyEvidenceBundle(dir, identity), /Invalid fixture events/);
+  }
 });
 
 test('accepts a CRLF run receipt as written on Windows', async t => {

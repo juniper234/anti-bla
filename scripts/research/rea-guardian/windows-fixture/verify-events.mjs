@@ -8,7 +8,7 @@ const actionsAfterReadiness = {
   close: ['requesting-close'],
   'stale-leaf-identity': ['stale-leaf-identity-rejected', 'tree-alive-after-rejection', 'requesting-close'],
   'cancel-after-ready': ['ready-job-accounted', 'ready-job-members', 'requesting-cancel', 'cancelled-job-accounted'],
-  'parent-exit': ['root-exited-leaf-alive', 'requesting-close'],
+  'parent-exit': ['root-exit-acknowledged', 'root-exited-leaf-alive', 'requesting-close'],
   'guardian-death': ['terminating-guardian'],
   'observer-loss': ['leaf-witness-disposed', 'requesting-close'],
   'blocked-input': ['partial-close-read', 'guardian-watchdog-exited'],
@@ -112,6 +112,10 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
       closeReceipt = row.receiptId;
     }
     if (expected[i] === 'guardian-watchdog-exited') required.push('exitCode');
+    if (expected[i] === 'root-exited-leaf-alive') {
+      required.push('exitCode');
+      if (row.exitCode !== 23) fail('cooperative root exit code');
+    }
     if (expected[i] === 'ready-job-accounted') {
       required.push('totalProcesses', 'activeProcesses');
       if (!Number.isInteger(row.activeProcesses) || !Number.isInteger(row.totalProcesses) ||

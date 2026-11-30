@@ -5,10 +5,11 @@ import { verifyFixtureEvents } from '../../scripts/research/rea-guardian/windows
 const run = '0123456789abcdef0123456789abcdef';
 function rows(scenario = 'close') {
   const events = ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
-    ...(scenario === 'parent-exit' ? ['root-exited-leaf-alive'] : []),
+    ...(scenario === 'parent-exit' ? ['root-exit-acknowledged', 'root-exited-leaf-alive'] : []),
     scenario === 'guardian-death' ? 'terminating-guardian' : 'requesting-close',
     'tree-exited-sentinel-alive', 'fixture-case-observed'];
   return events.map((event, i) => ({ run, case: scenario, event, elapsedMs: i * 3,
+    ...(event === 'root-exited-leaf-alive' ? { exitCode: 23 } : {}),
     ...(i < 3 ? { pid: [111, 222, 333][i], creationFileTime: String(10000000 + i) } : {}) }));
 }
 const encode = (values, newline = '\n') => Buffer.from(values.map(row => JSON.stringify(row)).join(newline) + newline);

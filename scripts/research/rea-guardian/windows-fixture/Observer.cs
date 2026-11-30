@@ -46,6 +46,8 @@ namespace AntiBla.FixtureQualification {
         private static extern bool QueryCurrentImage(IntPtr process, uint flags, StringBuilder name, ref uint size);
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern uint WaitForSingleObject(SafeWaitHandle process, uint milliseconds);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetExitCodeProcess(SafeWaitHandle process, out uint exitCode);
 
         private ObservedProcess(SafeWaitHandle process) { handle = process; }
 
@@ -94,6 +96,17 @@ namespace AntiBla.FixtureQualification {
         }
 
         internal bool Exited() { return WaitForExit(0); }
+
+        internal uint ExitCode() {
+            lock (gate) {
+                if (handle == null) throw new ObjectDisposedException("ObservedProcess");
+                if (!Wait(handle, 0)) throw new InvalidOperationException("Observed process is still running");
+                uint exitCode;
+                if (!GetExitCodeProcess(handle, out exitCode))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "GetExitCodeProcess");
+                return exitCode;
+            }
+        }
 
         internal bool WaitForExit(int timeoutMs) {
             if (timeoutMs < 0 || timeoutMs > MaximumWaitMs) throw new ArgumentOutOfRangeException("timeoutMs");
