@@ -7,7 +7,7 @@ import path from 'node:path';
 import { verifyEvidenceBundle } from '../../scripts/research/rea-guardian/windows-fixture/verify-evidence.mjs';
 
 const identity = Object.freeze({ runId: '123', attempt: '1', commit: 'a'.repeat(40) });
-const scenarios = ['close', 'parent-exit', 'guardian-death'];
+const scenarios = ['close', 'parent-exit', 'guardian-death', 'observer-loss'];
 const sources = ['Guardian.cs', 'Observer.cs', 'Controller.cs', 'Program.cs', 'ObserverSelfCheck.cs'];
 const fixtureSha256 = 'b'.repeat(64);
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -18,8 +18,10 @@ const save = (dir, name, value) => writeFileSync(path.join(dir, name), json(valu
 function transcript(scenario, challenge) {
   const events = ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
     ...(scenario === 'parent-exit' ? ['root-exited-leaf-alive'] : []),
+    ...(scenario === 'observer-loss' ? ['leaf-witness-disposed'] : []),
     scenario === 'guardian-death' ? 'terminating-guardian' : 'requesting-close',
-    'tree-exited-sentinel-alive', 'fixture-case-observed'];
+    ...(scenario === 'observer-loss' ? ['root-exited-leaf-unobservable-sentinel-alive', 'fixture-case-unknown']
+      : ['tree-exited-sentinel-alive', 'fixture-case-observed'])];
   const rows = events.map((event, index) => ({ run: challenge, case: scenario, event, elapsedMs: index * 2,
     ...(index < 3 ? { pid: [111, 222, 333][index], creationFileTime: String(10000000 + index) } : {}) }));
   return Buffer.from(rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n');
@@ -39,7 +41,8 @@ function bundle(t) {
     const challenge = String(index + 1).repeat(32), stdout = transcript(scenario, challenge), stderr = Buffer.alloc(0);
     writeFileSync(path.join(dir, `${scenario}.jsonl`), stdout);
     writeFileSync(path.join(dir, `${scenario}.stderr`), stderr);
-    return { scenario, result: 'fixture-case-observed', challenge, exit: 0, signal: null,
+    const lost = scenario === 'observer-loss';
+    return { scenario, result: lost ? 'unknown' : 'fixture-case-observed', challenge, exit: lost ? 4 : 0, signal: null,
       stdoutSha256: sha256(stdout), stderrSha256: sha256(stderr), spawnError: null };
   });
   save(dir, 'cases.json', { scope: 'fixed-fixture-only', fixtureSha256, cases, providerAdmitted: false,
@@ -50,14 +53,38 @@ function bundle(t) {
 test('accepts a complete synthetic fixture-only bundle', async t => {
   const result = await verifyEvidenceBundle(bundle(t), identity);
   assert.ok(Array.isArray(result.cases));
-  assert.equal(result.cases.length, 3);
+  assert.equal(result.cases.length, 4);
+  assert.equal(result.cases.at(-1).result, 'unknown');
 });
 
 test('accepts a CRLF run receipt as written on Windows', async t => {
   const dir = bundle(t), file = path.join(dir, 'run.json');
   writeFileSync(file, readFileSync(file, 'utf8').replaceAll('\n', '\r\n'));
   const result = await verifyEvidenceBundle(dir, identity);
-  assert.equal(result.cases.length, 3);
+  assert.equal(result.cases.length, 4);
+});
+
+test('observer loss cannot certify a clean exit or accept a generic error', t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  const lost = receipt.cases.at(-1);
+  for (const [result, exit] of [['fixture-case-observed', 4], ['unknown', 0], ['unknown', 2]]) {
+    Object.assign(lost, { result, exit });
+    save(dir, 'cases.json', receipt);
+    assert.throws(() => verifyEvidenceBundle(dir, identity));
+  }
+});
+
+test('observer loss requires proof of the missing witness even when output hashes match', t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  const lost = receipt.cases.at(-1), file = path.join(dir, 'observer-loss.jsonl');
+  const raw = readFileSync(file, 'utf8');
+  for (const event of ['leaf-witness-disposed', 'root-exited-leaf-unobservable-sentinel-alive', 'fixture-case-unknown']) {
+    const changed = Buffer.from(raw.replace(event, 'fixture-case-observed'));
+    writeFileSync(file, changed);
+    lost.stdoutSha256 = sha256(changed);
+    save(dir, 'cases.json', receipt);
+    assert.throws(() => verifyEvidenceBundle(dir, identity));
+  }
 });
 
 test('rejects a source hash that differs from the adjacent C# source', async t => {

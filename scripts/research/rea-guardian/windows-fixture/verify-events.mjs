@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 const MAX_BYTES = 16384;
 const maxFileTime = (1n << 64n) - 1n;
-const scenarios = new Set(['close', 'parent-exit', 'guardian-death']);
+const scenarios = new Set(['close', 'parent-exit', 'guardian-death', 'observer-loss']);
 const stringToken = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
 const integerToken = /(?:0|[1-9][0-9]*)/y;
 const fail = message => { throw new Error(`Invalid fixture events: ${message}`); };
@@ -67,8 +67,10 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
   const lines = input.slice(0, -1).split('\n').map(line => line.endsWith('\r') ? line.slice(0, -1) : line);
   const expected = ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
     ...(expectedScenario === 'parent-exit' ? ['root-exited-leaf-alive'] : []),
+    ...(expectedScenario === 'observer-loss' ? ['leaf-witness-disposed'] : []),
     expectedScenario === 'guardian-death' ? 'terminating-guardian' : 'requesting-close',
-    'tree-exited-sentinel-alive', 'fixture-case-observed'];
+    ...(expectedScenario === 'observer-loss' ? ['root-exited-leaf-unobservable-sentinel-alive', 'fixture-case-unknown']
+      : ['tree-exited-sentinel-alive', 'fixture-case-observed'])];
   if (lines.length !== expected.length) fail('incomplete or repeated rows');
   let runId, elapsed = -1;
   const pids = new Set();

@@ -115,7 +115,7 @@ namespace AntiBla.FixtureQualification
             if (!process.WaitForExit(3000)) throw new TimeoutException("Direct fixture cleanup");
         }
 
-        private void Exercise(Process guardian, Process sentinel, NamedPipeServerStream pipe,
+        private bool Exercise(Process guardian, Process sentinel, NamedPipeServerStream pipe,
             NamedPipeServerStream leafReady, NamedPipeServerStream sentinelReady)
         {
             string[] rootRecord = GuardianLine(guardian).Split(' ');
@@ -141,6 +141,11 @@ namespace AntiBla.FixtureQualification
                     Require(!root.Exited() && !leaf.Exited() && !sentinelWitness.Exited() && !guardian.HasExited,
                         "A fixture exited before the case");
                     Event("fixture-tree-ready", "");
+                    if (scenario == "observer-loss")
+                    {
+                        leaf.Dispose();
+                        Event("leaf-witness-disposed", "");
+                    }
                     if (scenario == "parent-exit")
                     {
                         pipe.WriteByte((byte)'E');
@@ -167,15 +172,24 @@ namespace AntiBla.FixtureQualification
                         Require(GuardianLine(guardian) == "CLOSED", "Missing explicit guardian close");
                         Require(guardian.WaitForExit(Remaining()) && guardian.ExitCode == 0, "Guardian close failed");
                     }
-                    Require(root.WaitForExit(Remaining()) && leaf.WaitForExit(Remaining()), "Observed descendant alive after case");
+                    Require(root.WaitForExit(Remaining()), "Root alive after case");
+                    try { Require(leaf.WaitForExit(Remaining()), "Leaf alive after case"); }
+                    catch (ObjectDisposedException)
+                    {
+                        if (scenario != "observer-loss") throw;
+                        Require(!sentinelWitness.Exited(), "Unrelated sentinel exited");
+                        Event("root-exited-leaf-unobservable-sentinel-alive", "");
+                        return false;
+                    }
                     Require(!sentinelWitness.Exited(), "Unrelated sentinel exited");
                     Remaining();
                     Event("tree-exited-sentinel-alive", "");
+                    return true;
                 }
             }
         }
 
-        private void RunOnce()
+        private bool RunOnce()
         {
             using (var pipe = new NamedPipeServerStream(Program.PipeName(runId), PipeDirection.InOut, 1,
                 PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 256, 256))
@@ -189,7 +203,7 @@ namespace AntiBla.FixtureQualification
                 {
                     using (var guardian = Program.StartFixture("guardian", runId))
                     {
-                        try { Exercise(guardian, sentinel, pipe, leafReady, sentinelReady); }
+                        try { return Exercise(guardian, sentinel, pipe, leafReady, sentinelReady); }
                         finally { StopDirect(guardian, 48); }
                     }
                 }
@@ -199,15 +213,20 @@ namespace AntiBla.FixtureQualification
 
         internal static int Run(string scenario, string runId)
         {
-            if (scenario != "close" && scenario != "parent-exit" && scenario != "guardian-death") return 2;
+            if (scenario != "close" && scenario != "parent-exit" && scenario != "guardian-death" && scenario != "observer-loss") return 2;
             var controller = new Controller(scenario, runId);
             // Keep the backstop active during failure reporting as well as cleanup.
             using (new Timer(delegate { Environment.Exit(3); }, null, 25000, Timeout.Infinite))
             {
                 try
                 {
-                    controller.RunOnce();
+                    bool treeExitObserved = controller.RunOnce();
                     controller.Remaining();
+                    if (!treeExitObserved)
+                    {
+                        controller.Event("fixture-case-unknown", "");
+                        return 4;
+                    }
                     controller.Event("fixture-case-observed", "");
                     return 0;
                 }

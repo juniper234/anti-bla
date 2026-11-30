@@ -27,7 +27,7 @@ function run() {
     if (policy.error || policy.status !== 0) throw new Error('Hosted fixture firewall preflight failed.');
   }
   const options = { env, windowsHide: true, shell: false, maxBuffer: 16384, cwd: parent, timeout: 35000 };
-  const cases = ['close', 'parent-exit', 'guardian-death'].map(scenario => ({ scenario, result: 'not-run' }));
+  const cases = ['close', 'parent-exit', 'guardian-death', 'observer-loss'].map(scenario => ({ scenario, result: 'not-run' }));
   const summary = { scope: 'fixed-fixture-only', fixtureSha256: receipt.fixtureSha256, cases,
     providerAdmitted: false, isolationQualified: false, evidenceDirectory: parent };
   console.log('Fixture evidence directory: ' + parent);
@@ -44,10 +44,13 @@ function run() {
       writeFileSync(path.join(parent, scenario + '.stderr'), stderr, { flag: 'wx' });
       Object.assign(status, { exit: outcome.status, signal: outcome.signal, stdoutSha256: digest(stdout),
         stderrSha256: digest(stderr), spawnError: outcome.error?.code ?? null });
-      if (outcome.error || outcome.status !== 0 || stderr.length) throw new Error('Controller did not finish cleanly');
+      const observerLost = scenario === 'observer-loss';
+      if (outcome.error || outcome.signal || outcome.status !== (observerLost ? 4 : 0) || stderr.length) {
+        throw new Error('Controller did not return the expected exit for ' + scenario);
+      }
       verifyFixtureEvents(stdout, scenario, status.challenge);
       if (digest(readFileSync(exe)) !== receipt.fixtureSha256) throw new Error('Fixture image changed during the case');
-      status.result = 'fixture-case-observed';
+      status.result = observerLost ? 'unknown' : 'fixture-case-observed';
     }
   } catch (error) {
     summary.failure = error.message;

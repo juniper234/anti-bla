@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyFixtureEvents } from './verify-events.mjs';
 
-const scenarios = ['close', 'parent-exit', 'guardian-death'];
+const scenarios = ['close', 'parent-exit', 'guardian-death', 'observer-loss'];
 const sources = ['Guardian.cs', 'Observer.cs', 'Controller.cs', 'Program.cs', 'ObserverSelfCheck.cs'];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const text = new TextDecoder('utf-8', { fatal: true });
@@ -61,8 +61,9 @@ export function verifyEvidenceBundle(directory, identity) {
   const cases = summary.cases.map(row => {
     const stdout = readEvidence(directory, row.scenario + '.jsonl');
     const stderr = readEvidence(directory, row.scenario + '.stderr');
-    assert.equal(row.result, 'fixture-case-observed');
-    assert.equal(row.exit, 0);
+    const observerLost = row.scenario === 'observer-loss';
+    assert.equal(row.result, observerLost ? 'unknown' : 'fixture-case-observed');
+    assert.equal(row.exit, observerLost ? 4 : 0);
     assert.equal(row.signal, null);
     assert.equal(row.spawnError, null);
     assert.match(row.challenge, /^[0-9a-f]{32}$/);
@@ -70,7 +71,7 @@ export function verifyEvidenceBundle(directory, identity) {
     assert.equal(hash(stderr), row.stderrSha256);
     assert.equal(hash(stdout), row.stdoutSha256);
     const verified = verifyFixtureEvents(stdout, row.scenario, row.challenge);
-    return { scenario: row.scenario, events: verified.events, elapsedMs: verified.elapsedMs };
+    return { scenario: row.scenario, result: row.result, events: verified.events, elapsedMs: verified.elapsedMs };
   });
   return { scope: 'fixed-fixture-only', runId, attempt, commit, imageVersion: run.imageVersion,
     fixtureSha256: build.fixtureSha256, cases, providerAdmitted: false, isolationQualified: false };

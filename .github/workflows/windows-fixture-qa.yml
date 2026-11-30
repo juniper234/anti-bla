@@ -44,7 +44,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Transcript tests failed.' }
           try {
             node scripts/research/rea-guardian/windows-fixture/run-guest.mjs --in-disposable-guest
-            if ($LASTEXITCODE -ne 0) { throw 'The live fixture did not complete all three cases.' }
+            if ($LASTEXITCODE -ne 0) { throw 'The live fixture did not complete the cleanup cases and observer-loss control.' }
           } finally {
             $exportDir = Join-Path $env:RUNNER_TEMP 'fixed-tree-evidence'
             New-Item -ItemType Directory -Path $exportDir | Out-Null
@@ -56,7 +56,7 @@ jobs:
               imageVersion = $env:ImageVersion
             } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $exportDir 'run.json') -Encoding utf8NoBOM
             $names = @('build.json', 'cases.json', 'close.jsonl', 'close.stderr', 'parent-exit.jsonl',
-              'parent-exit.stderr', 'guardian-death.jsonl', 'guardian-death.stderr')
+              'parent-exit.stderr', 'guardian-death.jsonl', 'guardian-death.stderr', 'observer-loss.jsonl', 'observer-loss.stderr')
             $directories = @(Get-ChildItem -LiteralPath $root -Filter 'fixed-tree-*' -Directory)
             if ($directories.Count -gt 1) { throw 'Ambiguous fixture evidence directories.' }
             foreach ($directory in $directories) {
