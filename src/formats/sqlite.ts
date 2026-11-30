@@ -83,7 +83,7 @@ export function inspectSqlite(bytes:Buffer,raw?:{table?:string;offset?:number;li
       const rows:Array<unknown>=[];let rowCount=0,budget=4096,returnedFields=0;
       for(const c of walk(table.root)){if(rowCount>=o.offset&&rows.length<o.limit){returnedFields+=c.fields.length;supported(returnedFields<=256,'SQLite selected stored-field count exceeds 256; select fewer rows');const values=c.fields.map(f=>{
           if(f.serial===0)return{type:'null',value:null,sourceRanges:f.sourceRanges};if(f.serial>=1&&f.serial<=6||f.serial===8||f.serial===9)return{type:'integer',value:integer(f),range:{offset:f.offset,length:f.length},sourceRanges:f.sourceRanges};
-          if(f.serial===7){const n=f.bytes.readDoubleBE();demand(Number.isFinite(n),'non-finite SQLite real');return{type:'real',value:n,range:{offset:f.offset,length:f.length},sourceRanges:f.sourceRanges};}
+          if(f.serial===7){const n=f.bytes.readDoubleBE();demand(Number.isFinite(n),'non-finite SQLite real');return{type:'real',value:n,...(Object.is(n,-0)?{negativeZero:true}:{}),range:{offset:f.offset,length:f.length},sourceRanges:f.sourceRanges};}
           const text=(f.serial&1)===1;const size=Math.min(f.length,text?128:4096,budget);budget-=size;let end=size;if(text){while(end>0&&(f.bytes[end]!&0xc0)===0x80)end--;utf8(f.bytes);}
           return{type:text?'text':'blob',...(text?{value:utf8(f.bytes.subarray(0,end))}:{base64:f.bytes.subarray(0,end).toString('base64')}),byteLength:f.length,sha256:sha(f.bytes),truncated:end<f.length,range:{offset:f.offset,length:f.length},sourceRanges:f.sourceRanges};
         });rows.push({rowid:c.rowid,values});}rowCount++;}

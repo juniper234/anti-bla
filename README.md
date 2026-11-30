@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/juniper234/anti-bla/releases/tag/v0.1.1"><img alt="Version v0.1.1" src="https://img.shields.io/badge/version-v0.1.1-88dfac?style=flat-square&labelColor=17241d"></a>
-  <a href="https://github.com/juniper234/anti-bla/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/juniper234/anti-bla/actions/workflows/ci.yml/badge.svg?branch=maintenance%2Fv0.1.1"></a>
+  <a href="https://github.com/juniper234/anti-bla/releases/tag/v0.1.2"><img alt="Version v0.1.2" src="https://img.shields.io/badge/version-v0.1.2-88dfac?style=flat-square&labelColor=17241d"></a>
+  <a href="https://github.com/juniper234/anti-bla/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/juniper234/anti-bla/actions/workflows/ci.yml/badge.svg?branch=maintenance%2Fv0.1.2"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-88dfac?style=flat-square&labelColor=17241d"></a>
   <img alt="Node.js 24.16 or newer" src="https://img.shields.io/badge/node-%E2%89%A5%2024.16-88dfac?style=flat-square&labelColor=17241d">
 </p>
@@ -26,7 +26,7 @@
 
 Use it to recover selected JavaScript facts, navigate amplified ASAR headers, inspect native and data structures, and prepare inspection views for [REA](https://github.com/morluto/rea). Original hashes, source ranges, assumptions and incomplete results stay visible.
 
-**v0.1.1 is a maintenance release of the research preview.** `inspect-wasm` now accepts `--export-name ""` to select an export with an empty name. Omit `--export-name` to list exports. Recovery claims apply to the measured tasks. A parser limit, an embedded claim or a successful inspection does not establish complete semantic recovery.
+**v0.1.2 preserves the sign of stored SQLite REAL values in JSON.** When a selected field contains negative zero, the CLI and MCP include a `negativeZero: true` marker alongside the numeric value. The [v0.2 roadmap](https://github.com/juniper234/anti-bla/blob/v0.1.2/docs/V0.2-ROADMAP.md) lists the remaining REA isolation and benchmark gates.
 
 ## Works with REA
 
@@ -43,7 +43,7 @@ The v0.1 handoff was verified against **REA 6.8.0**, pinned to [`317bf3f`](https
 Requires **Node.js 24.16+**. REA is installed separately; the research comparison used its supported Node.js 24.22.1 runtime.
 
 ```sh
-git clone --branch v0.1.1 https://github.com/juniper234/anti-bla.git
+git clone --branch v0.1.2 https://github.com/juniper234/anti-bla.git
 cd anti-bla
 npm ci --ignore-scripts
 npm run build
@@ -64,10 +64,10 @@ node dist/cli.js inspect-asar /path/to/app.asar --root /path/to --limit 20
 node dist/cli.js read-asar-entry /path/to/app.asar --root /path/to --member-path package.json --length 1024
 ```
 
-Precompiled packages are available from the [v0.1.1 release](https://github.com/juniper234/anti-bla/releases/tag/v0.1.1). Install the downloaded tarball into a directory you own:
+Precompiled packages are available from the [v0.1.2 release](https://github.com/juniper234/anti-bla/releases/tag/v0.1.2). Install the downloaded tarball into a directory you own:
 
 ```sh
-npm install --prefix ./anti-bla-tool ./anti-bla-0.1.1.tgz --ignore-scripts --omit=dev
+npm install --prefix ./anti-bla-tool ./anti-bla-0.1.2.tgz --ignore-scripts --omit=dev
 node ./anti-bla-tool/node_modules/anti-bla/dist/cli.js --help
 ```
 

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const VERSION = '0.1.1';
+export const VERSION = '0.1.2';
 export const limitSchema = z.strictObject({
   maxInputBytes: z.number().int().min(1).max(256 * 1024 * 1024).default(64 * 1024 * 1024),
   maxOutputBytes: z.number().int().min(1024).max(256 * 1024).default(64 * 1024),

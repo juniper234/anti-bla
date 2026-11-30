@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2
+
+- Preserve stored SQLite REAL negative zero across CLI and MCP JSON. Its eight-byte source range stays available for verification.
+- Publish the [v0.2 roadmap](https://github.com/juniper234/anti-bla/blob/v0.1.2/docs/V0.2-ROADMAP.md).
+
+## 0.1.1
+
+- Accept an empty WebAssembly export name as an explicit selection.
+
 ## 0.1.0 — v0.1
 
 Initial public research preview, built in response to BLA.

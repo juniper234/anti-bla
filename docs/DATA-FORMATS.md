@@ -16,6 +16,8 @@ Results include `status`, exact scope, SHA-256 and byte length of the original, 
 
 WASM export selectors may be empty, which selects the exact empty export name; omitting the selector lists exports.
 
+Selected SQLite REAL fields include `negativeZero: true` for stored negative zero. JSON readers can use this marker together with the eight-byte source range to distinguish it from positive zero.
+
 The pure adapters admit at most 64 MiB. The enclosing service owns its separate input/output/worker/deadline bounds; these adapters do not raise them. Internal maxima include 100000 vector entries, 10000 types/tensors/schema objects, 1000 WASM sections, 128 JSON nesting levels and 500000 JSON tokens, 64 GGUF metadata array levels and 500000 values, 8192 SQLite visited pages, 200000 SQLite cells, 1000 fields per record, 1 MiB record payload and 256 overflow pages. Unsupported variants/budget exhaustion return `unknown`; malformed structures return `error`. Large metadata values are skipped by length/range rather than converted into a prompt or eagerly expanded object graph.
 
 WASM inspection validates section extents/order/uniqueness, u32 LEB128 overflow, supported function types, imports, function/type/code counts and export indices/names. It recovers a selected local function body, type, locals count and alias count. Imported function bodies remain unknown. Custom sections are indexed provenance. The adapter does not claim full instruction/global-initializer/module validation, recover stripped debug information or prove program semantics. The qualification handoff removes custom sections and all exports except the requested one: those observable changes are recorded and exclude whole-module equivalence.

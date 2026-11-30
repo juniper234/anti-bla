@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { makeSqliteRealFixture } from '../test/helpers/sqlite-real-fixture.mjs';
 import { createHash } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -133,7 +134,7 @@ try {
   const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   const shrinkwrap = JSON.parse(await readFile(path.join(root, 'npm-shrinkwrap.json'), 'utf8'));
   const packageLock = JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8'));
-  check('private maintenance distribution identity', pkg.private === true && pkg.name === 'anti-bla' && pkg.version === '0.1.1');
+  check('private maintenance distribution identity', pkg.private === true && pkg.name === 'anti-bla' && pkg.version === '0.1.2');
   for (const [name, lock] of [['package-lock', packageLock], ['shrinkwrap', shrinkwrap]]) {
     check(`${name}: release and root package identity`, lock.name === pkg.name && lock.version === pkg.version &&
       lock.packages?.['']?.name === pkg.name && lock.packages?.['']?.version === pkg.version);
@@ -204,6 +205,21 @@ try {
   const listedWasm = await callCli('wasm-export-list', ['inspect-wasm', wasm, '--root', artifactRoot]);
   check('installed CLI lists WASM exports without selector', listedWasm.status === 'ok' && listedWasm.analysis?.status === 'ok' &&
     listedWasm.analysis.selected === undefined && JSON.stringify(listedWasm.analysis.exports?.entries?.map(entry => entry.name.preview)) === JSON.stringify(['', 'x']));
+  const makeReal = makeSqliteRealFixture(artifactRoot);
+  for (const [name, bits, expected, negativeZero] of [
+    ['negative-zero', '8000000000000000', 0, true],
+    ['positive-zero', '0000000000000000', 0, undefined],
+    ['nonzero', '3ff4000000000000', 1.25, undefined],
+  ]) {
+    const { bytes, offset } = makeReal({ bytes: bits });
+    const inputFile = path.join(artifactRoot, name + '.sqlite');
+    await writeFile(inputFile, bytes, { flag: 'wx' });
+    const response = await callCli('sqlite-' + name, ['inspect-sqlite', inputFile, '--root', artifactRoot, '--table', 't']);
+    const field = response.analysis?.rows?.[0]?.values?.[0];
+    check('installed SQLite REAL ' + name, response.status === 'ok' && response.analysis?.status === 'ok' &&
+      field?.type === 'real' && field.value === expected && field.negativeZero === negativeZero &&
+      field.sourceRanges?.length === 1 && field.sourceRanges[0].offset === offset && field.sourceRanges[0].length === 8);
+  }
   const capabilities = await callCli('default-capabilities', ['capabilities', '--root', artifactRoot]);
   check('default package has no write operation', capabilities.analysisWrites === false && !capabilities.operations.includes('prepare_javascript_view'));
   const result = await callCli('inspect', ['inspect-artifact', input, '--root', artifactRoot]);

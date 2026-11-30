@@ -35,7 +35,7 @@ for (const file of files) {
   }
 }
 const pkg = json('package.json');
-if (pkg.name !== 'anti-bla' || pkg.version !== '0.1.1') errors.push({ file: 'package.json', issue: 'maintenance release identity mismatch' });
+if (pkg.name !== 'anti-bla' || pkg.version !== '0.1.2') errors.push({ file: 'package.json', issue: 'maintenance release identity mismatch' });
 for (const file of ['package-lock.json', 'npm-shrinkwrap.json', '.codex-plugin/plugin.json', '.claude-plugin/plugin.json']) {
   const metadata = json(file);
   if (metadata.version !== pkg.version || metadata.name !== pkg.name) errors.push({ file, issue: 'release identity mismatch' });
