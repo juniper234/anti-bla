@@ -3,7 +3,14 @@ import { fileURLToPath } from 'node:url';
 
 const MAX_BYTES = 16384;
 const maxFileTime = (1n << 64n) - 1n;
-const scenarios = new Set(['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'observer-loss']);
+const scenarios = new Set(['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'blocked-input', 'observer-loss']);
+const actionsAfterReadiness = {
+  close: ['requesting-close'],
+  'parent-exit': ['root-exited-leaf-alive', 'requesting-close'],
+  'guardian-death': ['terminating-guardian'],
+  'observer-loss': ['leaf-witness-disposed', 'requesting-close'],
+  'blocked-input': ['partial-close-read', 'guardian-watchdog-exited']
+};
 const stringToken = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
 const integerToken = /(?:0|[1-9][0-9]*)/y;
 const fail = message => { throw new Error(`Invalid fixture events: ${message}`); };
@@ -70,19 +77,19 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
     ? ['root-alive', 'sentinel-alive', 'root-awaiting-leaf-permission', 'requesting-cancel',
       'cancelled-job-accounted', 'root-exited-sentinel-alive', 'fixture-case-observed']
     : ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
-    ...(expectedScenario === 'parent-exit' ? ['root-exited-leaf-alive'] : []),
-    ...(expectedScenario === 'observer-loss' ? ['leaf-witness-disposed'] : []),
-    expectedScenario === 'guardian-death' ? 'terminating-guardian' : 'requesting-close',
+    ...actionsAfterReadiness[expectedScenario],
     ...(expectedScenario === 'observer-loss' ? ['root-exited-leaf-unobservable-sentinel-alive', 'fixture-case-unknown']
       : ['tree-exited-sentinel-alive', 'fixture-case-observed'])];
   if (lines.length !== expected.length) fail('incomplete or repeated rows');
   let runId, elapsed = -1;
+  let deadlineMs = expectedScenario === 'blocked-input' ? 45000 : 15000;
   const pids = new Set();
   for (let i = 0; i < lines.length; i++) {
     const row = parseRow(lines[i]);
     const processIdentity = i < (startupCancellation ? 2 : 3);
     const required = ['run', 'case', 'event', 'elapsedMs'];
     if (processIdentity) required.push('pid', 'creationFileTime');
+    if (expected[i] === 'guardian-watchdog-exited') required.push('exitCode');
     if (expected[i] === 'cancelled-job-accounted') {
       required.push('totalProcesses', 'activeProcesses');
       if (row.totalProcesses !== 1 || row.activeProcesses !== 0) fail('startup cancellation Job counts');
@@ -91,7 +98,11 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId) {
     if (typeof row.run !== 'string' || !/^[a-f0-9]{32}$/.test(row.run)) fail('invalid run');
     if (runId === undefined) runId = row.run;
     if (row.run !== runId || row.case !== expectedScenario || row.event !== expected[i]) fail('identity or event order');
-    if (!Number.isSafeInteger(row.elapsedMs) || row.elapsedMs < elapsed || row.elapsedMs > 15000) fail('elapsed time');
+    if (!Number.isSafeInteger(row.elapsedMs) || row.elapsedMs < 0 || row.elapsedMs < elapsed || row.elapsedMs > deadlineMs) fail('elapsed time');
+    if (row.event === 'guardian-watchdog-exited') {
+      if (row.exitCode !== 124 || row.elapsedMs < 30000 || row.elapsedMs - elapsed < 1000) fail('guardian watchdog evidence');
+      deadlineMs = Math.min(deadlineMs, row.elapsedMs + 5000);
+    }
     elapsed = row.elapsedMs;
     if (processIdentity) {
       if (!Number.isSafeInteger(row.pid) || row.pid < 1 || row.pid > 2147483647 || pids.has(row.pid)) fail('process identity');

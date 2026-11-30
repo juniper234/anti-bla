@@ -26,8 +26,8 @@ function run() {
       { windowsHide: true, timeout: 60000, stdio: 'inherit' });
     if (policy.error || policy.status !== 0) throw new Error('Hosted fixture firewall preflight failed.');
   }
-  const options = { env, windowsHide: true, shell: false, maxBuffer: 16384, cwd: parent, timeout: 35000 };
-  const cases = ['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'observer-loss']
+  const options = { env, windowsHide: true, shell: false, maxBuffer: 16384, cwd: parent };
+  const cases = ['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'blocked-input', 'observer-loss']
     .map(scenario => ({ scenario, result: 'not-run' }));
   const summary = { scope: 'fixed-fixture-only', fixtureSha256: receipt.fixtureSha256, cases,
     providerAdmitted: false, isolationQualified: false, evidenceDirectory: parent };
@@ -38,7 +38,8 @@ function run() {
       const { scenario } = status;
       if (digest(readFileSync(exe)) !== receipt.fixtureSha256) throw new Error('Changed fixture image on disk');
       status.challenge = randomBytes(16).toString('hex');
-      const outcome = spawnSync(exe, ['exercise', scenario, status.challenge], options);
+      const timeout = scenario === 'blocked-input' ? 65000 : 35000;
+      const outcome = spawnSync(exe, ['exercise', scenario, status.challenge], { ...options, timeout });
       const stdout = outcome.stdout ?? Buffer.alloc(0);
       const stderr = outcome.stderr ?? Buffer.alloc(0);
       writeFileSync(path.join(parent, scenario + '.jsonl'), stdout, { flag: 'wx' });

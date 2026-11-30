@@ -23,7 +23,7 @@ The observer check is a separate executable compiled from `Observer.cs` and `Obs
 | Controller | Original handles for its guardian and unrelated sentinel. Checks the named-pipe peer PID for each readiness report. | The outer environment controller owns teardown if this process fails. The guardian also has a 30-second local watchdog. |
 | Outer runner | Chooses a fresh challenge for each case, launches the freshly compiled controller, retains bounded output and validates the case result. | A missing or malformed result is recorded as unknown. The approved guest operator retains responsibility for disposal. |
 
-The sentinel and leaf reach their managed waiting code before cleanup starts. Their 90-second fallback lifetime exceeds the 15-second success window. The observer must see both expected exits and a surviving sentinel. A process path and timestamps corroborate which process instance was observed. An independently protected build directory is still necessary for image integrity. [Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [Pipe peer identity](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getnamedpipeclientprocessid)
+When a case starts a leaf, the leaf and sentinel reach their waiting code before cleanup starts. Their 90-second fallback lifetime exceeds every case deadline. The usual observation window is 15 seconds. The blocked-input case has a 45-second window so the guardian's existing 30-second watchdog can fire. A process path and timestamps corroborate which process instance was observed. An independently protected build directory is still necessary for image integrity. [Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [Pipe peer identity](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getnamedpipeclientprocessid)
 
 ## Live exercise in an independently verified disposable guest
 
@@ -33,7 +33,7 @@ Use an isolated Windows x64 environment with a trusted executable namespace and 
 node scripts/research/rea-guardian/windows-fixture/run-guest.mjs --in-disposable-guest
 ```
 
-The runner compiles the fixed sources in a fresh directory, launches each case with a minimal environment, and prints the location of its local evidence. Each case has its own challenge, stdout, stderr and result record. Exit 0 requires observed cleanup in four cases and an explicit unknown leaf outcome in the observer-loss control. An unexpected outcome stops the runner with exit 2.
+The runner compiles the fixed sources in a fresh directory, launches each case with a minimal environment, and prints the location of its local evidence. Each case has its own challenge, stdout, stderr and result record. Exit 0 requires observed cleanup in five cases and an explicit unknown leaf outcome in the observer-loss control. An unexpected outcome stops the runner with exit 2.
 
 | Case | Action | Required observation |
 | --- | --- | --- |
@@ -41,6 +41,7 @@ The runner compiles the fixed sources in a fresh directory, launches each case w
 | `parent-exit` | Ask the root to acknowledge and exit first. | Leaf is independently observed alive after root exit, then exits after Job cleanup. Sentinel survives. |
 | `guardian-death` | Terminate only the controller's original guardian process handle. | Guardian exits with the injected code. Both tree processes exit and sentinel survives without an observer keeping the Job open. |
 | `cancel-before-leaf` | Cancel after the root signals that it is waiting for permission to start the leaf. | The guardian reports one process ever assigned to its Job and zero still active. The controller observes the original root exit and the unrelated sentinel survive. |
+| `blocked-input` | Send the first byte of a close request. The guardian acknowledges that byte, and its input stays open and incomplete. | The guardian exits with watchdog code 124 at least one second after the acknowledgment and at least 30 seconds after the controller started. Within five seconds of observing that exit, the controller confirms root and leaf exit, sentinel survival and final cleanup. |
 | `observer-loss` | Dispose the leaf's read-only witness handle after readiness, then close the guardian normally. | The root exits and the sentinel survives. Reading the disposed handle fails. The controller records the leaf outcome as unknown and exits 4 after cleanup. |
 
 The first startup-cancellation trial reported two processes ever assigned to the Job and zero active at cleanup. That run remains unknown because the second process was unidentified. The root uses a named pipe for all communication and now launches without a console. Each trial must still establish exactly one total process before startup cancellation can pass. [Initial cancellation run](https://github.com/juniper234/anti-bla/actions/runs/46413091065) · [Windows process creation flags](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags)
@@ -49,7 +50,7 @@ The current matrix covers a benign fixture in one Windows environment. Productio
 
 ## GitHub-hosted fixture QA
 
-A push to `qa/windows-fixed-tree` schedules the five cases in one GitHub-hosted Windows x64 VM with a ten-minute job timeout. The job checks the source revision, records the runner image version and builds in a fresh runner temp directory. All fixture roles use the same executable. Before the tree starts, the job checks an effective outbound firewall block for that image. Checkout uses read-only repository access and disables credential persistence. The fixed tree receives only the Windows and temporary directory variables. It runs with the runner account's filesystem permissions inside the disposable VM.
+A push to `qa/windows-fixed-tree` schedules the fixture cases in one GitHub-hosted Windows x64 VM with a ten-minute job timeout. The job checks the source revision, records the runner image version and builds in a fresh runner temp directory. All fixture roles use the same executable. Before the tree starts, the job checks an effective outbound firewall block for that image. Checkout uses read-only repository access and disables credential persistence. The fixed tree receives only the Windows and temporary directory variables. It runs with the runner account's filesystem permissions inside the disposable VM.
 
 The workflow log includes the build receipt, per-case observations and summary as Base64 records. A reviewer can decode each record and check it against the run ID, attempt and commit shown in the same log. If the run loses its log or a case lacks its final observation, that case stays unknown. The workflow does not tag a release.
 

@@ -35,12 +35,13 @@ namespace AntiBla.FixtureQualification
 
         internal static Process StartFixture(string role, string runId)
         {
-            if (role != "guardian" && role != "leaf" && role != "sentinel")
+            bool isGuardian = role == "guardian" || role == "guardian-input-probe";
+            if (!isGuardian && role != "leaf" && role != "sentinel")
                 throw new ArgumentException("Unknown fixture role");
             var start = new ProcessStartInfo(Image, role + " " + runId) {
                 WorkingDirectory = Path.GetDirectoryName(Image), UseShellExecute = false,
-                CreateNoWindow = true, RedirectStandardInput = role == "guardian",
-                RedirectStandardOutput = role == "guardian"
+                CreateNoWindow = true, RedirectStandardInput = isGuardian,
+                RedirectStandardOutput = isGuardian
             };
             return Process.Start(start);
         }
@@ -101,7 +102,8 @@ namespace AntiBla.FixtureQualification
                 if (args.Length != 2 || !IsCanonicalId(args[1])) return 2;
                 switch (args[0])
                 {
-                    case "guardian": return Guardian.Run(args[1]);
+                    case "guardian": return Guardian.Run(args[1], false);
+                    case "guardian-input-probe": return Guardian.Run(args[1], true);
                     case "root":
                         using (new Timer(delegate { Environment.Exit(3); }, null, FixtureLifetimeMs, Timeout.Infinite))
                             return RunRoot(args[1]);

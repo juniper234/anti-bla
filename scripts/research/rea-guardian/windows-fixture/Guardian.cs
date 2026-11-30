@@ -156,10 +156,15 @@ namespace AntiBla.FixtureQualification
             Require(path.IndexOf('"') < 0);
             return path;
         }
-        private static string ReadCleanupRequest(Stream input)
+        private static string ReadCleanupRequest(Stream input, Stream output, bool confirmPrefix)
         {
             var word = new StringBuilder(6);
             int next = input.ReadByte();
+            if (confirmPrefix)
+            {
+                Require(next == 'C');
+                WriteProtocolLine(output, "READ C");
+            }
             while (next >= 'A' && next <= 'Z' && word.Length < 6)
             {
                 word.Append((char)next);
@@ -183,7 +188,7 @@ namespace AntiBla.FixtureQualification
             Require(handle.IsClosed && handle.CloseSucceeded == true);
         }
 
-        internal static int Run(string runId)
+        internal static int Run(string runId, bool confirmPrefix)
         {
             if (!ValidRunId(runId)) return 2;
             var clock = Stopwatch.StartNew();
@@ -274,7 +279,7 @@ namespace AntiBla.FixtureQualification
                 WriteProtocolLine(output, "ROOT " + pi.processId.ToString(CultureInfo.InvariantCulture) + " " + start.ToString(CultureInfo.InvariantCulture));
                 stage = "read-cleanup-request";
                 Require(Remaining(clock) > 0);
-                string request = ReadCleanupRequest(Console.OpenStandardInput());
+                string request = ReadCleanupRequest(Console.OpenStandardInput(), output, confirmPrefix);
 
                 // Only an explicit CLOSE may produce CLOSED. Job membership,
                 // root-handle signal, empty accounting and handle closure are

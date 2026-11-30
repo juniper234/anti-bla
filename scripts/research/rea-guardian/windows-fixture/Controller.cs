@@ -15,7 +15,7 @@ namespace AntiBla.FixtureQualification
     // Runs outside the guardian Job; the sentinel is a direct child of this controller.
     internal sealed class Controller
     {
-        private const int CaseLimitMs = 15000;
+        private long deadlineMs;
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly string runId;
         private readonly string scenario;
@@ -26,11 +26,16 @@ namespace AntiBla.FixtureQualification
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool TerminateProcess(IntPtr process, uint code);
 
-        private Controller(string scenario, string runId) { this.scenario = scenario; this.runId = runId; }
+        private Controller(string scenario, string runId)
+        {
+            this.scenario = scenario;
+            this.runId = runId;
+            deadlineMs = scenario == "blocked-input" ? 45000 : 15000;
+        }
 
         private int Remaining()
         {
-            long remaining = CaseLimitMs - clock.ElapsedMilliseconds;
+            long remaining = deadlineMs - clock.ElapsedMilliseconds;
             if (remaining <= 0) throw new TimeoutException("Case deadline");
             return (int)remaining;
         }
@@ -127,6 +132,22 @@ namespace AntiBla.FixtureQualification
             return reply;
         }
 
+        private void ObserveBlockedInput(Process guardian, ObservedProcess root, ObservedProcess leaf, ObservedProcess sentinel)
+        {
+            var input = guardian.StandardInput.BaseStream;
+            input.WriteByte((byte)'C');
+            if (!input.FlushAsync().Wait(Remaining())) throw new TimeoutException("Partial close flush");
+            Require(GuardianLine(guardian) == "READ C", "Guardian did not consume the close prefix");
+            Require(!root.Exited() && !leaf.Exited() && !sentinel.Exited() && !guardian.HasExited,
+                "A fixture exited before the blocked-input observation");
+            Event("partial-close-read", "");
+            // Keep stdin open without sending the remaining bytes or closing the Job.
+            Require(guardian.WaitForExit(Remaining()) && guardian.ExitCode == 124, "Missing guardian watchdog exit");
+            long observedAt = clock.ElapsedMilliseconds;
+            deadlineMs = Math.Min(deadlineMs, observedAt + 5000);
+            Event("guardian-watchdog-exited", ",\"exitCode\":" + guardian.ExitCode.ToString(Program.Invariant));
+        }
+
         private bool Exercise(Process guardian, Process sentinel, NamedPipeServerStream pipe,
             NamedPipeServerStream leafReady, NamedPipeServerStream sentinelReady)
         {
@@ -191,7 +212,11 @@ namespace AntiBla.FixtureQualification
                         Require(root.WaitForExit(Remaining()) && !leaf.Exited(), "Leaf must outlive parent");
                         Event("root-exited-leaf-alive", "");
                     }
-                    if (scenario == "guardian-death")
+                    if (scenario == "blocked-input")
+                    {
+                        ObserveBlockedInput(guardian, root, leaf, sentinelWitness);
+                    }
+                    else if (scenario == "guardian-death")
                     {
                         Event("terminating-guardian", "");
                         StopDirect(guardian, 47);
@@ -230,7 +255,8 @@ namespace AntiBla.FixtureQualification
             {
                 try
                 {
-                    using (var guardian = Program.StartFixture("guardian", runId))
+                    string guardianRole = scenario == "blocked-input" ? "guardian-input-probe" : "guardian";
+                    using (var guardian = Program.StartFixture(guardianRole, runId))
                     {
                         try { return Exercise(guardian, sentinel, pipe, leafReady, sentinelReady); }
                         finally { StopDirect(guardian, 48); }
@@ -243,10 +269,10 @@ namespace AntiBla.FixtureQualification
         internal static int Run(string scenario, string runId)
         {
             if (scenario != "close" && scenario != "parent-exit" && scenario != "guardian-death" &&
-                scenario != "observer-loss" && scenario != "cancel-before-leaf") return 2;
+                scenario != "observer-loss" && scenario != "cancel-before-leaf" && scenario != "blocked-input") return 2;
             var controller = new Controller(scenario, runId);
             // Keep the backstop active during failure reporting as well as cleanup.
-            using (new Timer(delegate { Environment.Exit(3); }, null, 25000, Timeout.Infinite))
+            using (new Timer(delegate { Environment.Exit(3); }, null, controller.deadlineMs + 10000L, Timeout.Infinite))
             {
                 try
                 {
