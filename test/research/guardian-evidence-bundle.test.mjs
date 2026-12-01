@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { verifyEvidenceBundle } from '../../scripts/research/rea-guardian/windows-fixture/verify-evidence.mjs';
+import { recordFixtureCases } from '../../scripts/research/rea-guardian/windows-fixture/case-receipt.mjs';
 
 const identity = Object.freeze({ runId: '123', attempt: '1', commit: 'a'.repeat(40) });
 const scenarios = ['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'cancel-after-ready', 'blocked-input', 'repeat-close', 'stale-leaf-identity', 'observer-loss'];
@@ -59,11 +61,16 @@ function transcript(scenario, challenge) {
   return Buffer.from(rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n');
 }
 
-function bundle(t) {
+function evidenceDirectory(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'anti-bla-evidence-test-'));
   const relative = path.relative(path.resolve(tmpdir()), path.resolve(dir));
   assert.ok(relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function bundle(t) {
+  const dir = evidenceDirectory(t);
   const sourceHashes = Object.fromEntries(sources.map(name => [name, sha256(readFileSync(
     new URL(`../../scripts/research/rea-guardian/windows-fixture/${name}`, import.meta.url)))]));
   save(dir, 'run.json', { ...identity, imageOS: 'win22', imageVersion: '20261123.376.1' });
@@ -88,6 +95,63 @@ test('accepts a complete synthetic fixture-only bundle', async t => {
   assert.ok(Array.isArray(result.cases));
   assert.equal(result.cases.length, 9);
   assert.equal(result.cases.at(-1).result, 'unknown');
+});
+
+test('abrupt receipt-writer exit preserves completed, interrupted and unstarted cases', t => {
+  const dir = evidenceDirectory(t);
+  const writer = new URL('../../scripts/research/rea-guardian/windows-fixture/case-receipt.mjs', import.meta.url);
+  // Only the receipt writer runs in the child. Exit during the second synthetic observation.
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { recordFixtureCases } from ${JSON.stringify(writer.href)};
+    const cases = ['close', 'parent-exit', 'guardian-death'].map(scenario => ({ scenario, result: 'not-run' }));
+    recordFixtureCases({ evidenceDirectory: process.argv[1], cases }, row => {
+      if (row.scenario === 'parent-exit') process.exit(17);
+      row.exit = 0;
+      return 'fixture-case-observed';
+    });
+  `, dir], { encoding: 'utf8', timeout: 10000 });
+  assert.ifError(child.error);
+  assert.equal(child.status, 17, child.stderr);
+  const receipt = read(dir, 'cases.json');
+  assert.deepEqual(receipt.cases.map(row => row.result), ['fixture-case-observed', 'unknown', 'not-run']);
+  assert.equal(receipt.cases[0].exit, 0);
+  assert.match(receipt.cases[0].challenge, /^[0-9a-f]{32}$/);
+  assert.match(receipt.cases[1].challenge, /^[0-9a-f]{32}$/);
+  assert.notEqual(receipt.cases[0].challenge, receipt.cases[1].challenge);
+  assert.equal(Object.hasOwn(receipt.cases[1], 'exit'), false);
+  assert.equal(Object.hasOwn(receipt.cases[2], 'challenge'), false);
+});
+
+test('a receipt writer refuses to start in a directory containing a previous receipt', t => {
+  const dir = evidenceDirectory(t);
+  save(dir, 'cases.json', { prior: true });
+  let started = false;
+  assert.throws(() => recordFixtureCases({ evidenceDirectory: dir, cases: [{ scenario: 'close', result: 'not-run' }] },
+    () => { started = true; }), { code: 'EEXIST' });
+  assert.equal(started, false);
+  assert.deepEqual(read(dir, 'cases.json'), { prior: true });
+});
+
+test('a failed replacement leaves the last complete checkpoint readable', t => {
+  const dir = evidenceDirectory(t), cases = [{ scenario: 'close', result: 'not-run' }];
+  assert.throws(() => recordFixtureCases({ evidenceDirectory: dir, cases }, () => {
+    writeFileSync(path.join(dir, 'cases.json.pending'), '{', { flag: 'wx' });
+    return 'fixture-case-observed';
+  }), { code: 'EEXIST' });
+  assert.equal(read(dir, 'cases.json').cases[0].result, 'unknown');
+});
+
+test('a caught observation failure preserves its exit and the unstarted cases', t => {
+  const dir = evidenceDirectory(t);
+  const cases = ['close', 'parent-exit'].map(scenario => ({ scenario, result: 'not-run' }));
+  assert.throws(() => recordFixtureCases({ evidenceDirectory: dir, cases }, row => {
+    row.exit = 2;
+    throw new Error('incomplete observation');
+  }), /incomplete observation/);
+  const receipt = read(dir, 'cases.json');
+  assert.equal(receipt.failure, 'incomplete observation');
+  assert.equal(receipt.cases[0].exit, 2);
+  assert.deepEqual(receipt.cases.map(row => row.result), ['unknown', 'not-run']);
 });
 
 test('the runner must observe at least the duration claimed by the controller', t => {

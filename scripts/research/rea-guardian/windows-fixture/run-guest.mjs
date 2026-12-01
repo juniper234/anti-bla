@@ -1,5 +1,4 @@
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { performance } from 'node:perf_hooks';
@@ -7,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyFixtureTrial } from './verify-events.mjs';
 import { buildFixture, digest } from './build-fixture.mjs';
+import { recordFixtureCases } from './case-receipt.mjs';
 
 function run() {
   if (process.platform !== 'win32' || process.arch !== 'x64' || process.argv.length !== 3 ||
@@ -34,36 +34,27 @@ function run() {
     providerAdmitted: false, isolationQualified: false, evidenceDirectory: parent };
   console.log('Fixture evidence directory: ' + parent);
   const caseByProcess = new Map();
-  try {
-    for (const status of cases) {
-      status.result = 'unknown';
-      const { scenario } = status;
-      if (digest(readFileSync(exe)) !== receipt.fixtureSha256) throw new Error('Changed fixture image on disk');
-      status.challenge = randomBytes(16).toString('hex');
-      const timeout = scenario === 'blocked-input' ? 65000 : 35000;
-      const started = performance.now();
-      const outcome = spawnSync(exe, ['exercise', scenario, status.challenge], { ...options, timeout });
-      status.runnerElapsedMs = Math.ceil(performance.now() - started);
-      const stdout = outcome.stdout ?? Buffer.alloc(0);
-      const stderr = outcome.stderr ?? Buffer.alloc(0);
-      writeFileSync(path.join(parent, scenario + '.jsonl'), stdout, { flag: 'wx' });
-      writeFileSync(path.join(parent, scenario + '.stderr'), stderr, { flag: 'wx' });
-      Object.assign(status, { exit: outcome.status, signal: outcome.signal, stdoutSha256: digest(stdout),
-        stderrSha256: digest(stderr), spawnError: outcome.error?.code ?? null });
-      const observerLost = scenario === 'observer-loss';
-      if (outcome.error || outcome.signal || outcome.status !== (observerLost ? 4 : 0) || stderr.length) {
-        throw new Error('Controller did not return the expected exit for ' + scenario);
-      }
-      verifyFixtureTrial(stdout, status, caseByProcess);
-      if (digest(readFileSync(exe)) !== receipt.fixtureSha256) throw new Error('Fixture image changed during the case');
-      status.result = observerLost ? 'unknown' : 'fixture-case-observed';
+  recordFixtureCases(summary, status => {
+    const { scenario } = status;
+    if (digest(readFileSync(exe)) !== receipt.fixtureSha256) throw new Error('Changed fixture image on disk');
+    const timeout = scenario === 'blocked-input' ? 65000 : 35000;
+    const started = performance.now();
+    const outcome = spawnSync(exe, ['exercise', scenario, status.challenge], { ...options, timeout });
+    status.runnerElapsedMs = Math.ceil(performance.now() - started);
+    const stdout = outcome.stdout ?? Buffer.alloc(0);
+    const stderr = outcome.stderr ?? Buffer.alloc(0);
+    writeFileSync(path.join(parent, scenario + '.jsonl'), stdout, { flag: 'wx' });
+    writeFileSync(path.join(parent, scenario + '.stderr'), stderr, { flag: 'wx' });
+    Object.assign(status, { exit: outcome.status, signal: outcome.signal, stdoutSha256: digest(stdout),
+      stderrSha256: digest(stderr), spawnError: outcome.error?.code ?? null });
+    const observerLost = scenario === 'observer-loss';
+    if (outcome.error || outcome.signal || outcome.status !== (observerLost ? 4 : 0) || stderr.length) {
+      throw new Error('Controller did not return the expected exit for ' + scenario);
     }
-  } catch (error) {
-    summary.failure = error.message;
-    throw error;
-  } finally {
-    writeFileSync(path.join(parent, 'cases.json'), JSON.stringify(summary, null, 2) + '\n', { flag: 'wx' });
-  }
+    verifyFixtureTrial(stdout, status, caseByProcess);
+    if (digest(readFileSync(exe)) !== receipt.fixtureSha256) throw new Error('Fixture image changed during the case');
+    return observerLost ? 'unknown' : 'fixture-case-observed';
+  });
   console.log(JSON.stringify(summary));
 }
 

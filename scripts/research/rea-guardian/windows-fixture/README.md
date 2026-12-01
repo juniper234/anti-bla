@@ -39,6 +39,8 @@ Every completed case records a live sentinel in its final observation of the tre
 
 For each controller invocation, the Windows runner measures the time from just before launch until the process call returns, using its own monotonic clock. It records `runnerElapsedMs` in `cases.json`, rounded up to the next whole millisecond. Both verifiers require that interval to cover the controller's final `elapsedMs`. The outer interval includes process startup and return overhead.
 
+The runner checkpoints `cases.json` before each controller starts and after it verifies the result. If the runner exits partway through a case and its directory survives, the last complete receipt retains earlier results, marks the interrupted case `unknown` and leaves later cases `not-run`. A partial receipt can be inspected alongside the available streams. Passing the Linux check still requires the complete nine-case archive.
+
 | Case | Action | Required observation |
 | --- | --- | --- |
 | `close` | Send the exact close request after readiness. | Guardian acknowledges close and exits successfully. Both tree processes exit. Sentinel survives. |
