@@ -154,6 +154,27 @@ test('a caught observation failure preserves its exit and the unstarted cases', 
   assert.deepEqual(receipt.cases.map(row => row.result), ['unknown', 'not-run']);
 });
 
+test('an unwritable failure receipt still reports the observation error and the checkpoint error', t => {
+  const dir = evidenceDirectory(t);
+  const cases = ['close', 'parent-exit', 'guardian-death'].map(scenario => ({ scenario, result: 'not-run' }));
+  const observationError = new Error('leaf witness disconnected');
+  assert.throws(() => recordFixtureCases({ evidenceDirectory: dir, cases }, row => {
+    if (row.scenario === 'close') return 'fixture-case-observed';
+    writeFileSync(path.join(dir, 'cases.json.pending'), '{', { flag: 'wx' });
+    throw observationError;
+  }), error => {
+    assert.match(error.message, /parent-exit/);
+    assert.match(error.message, /leaf witness disconnected/);
+    assert.match(error.message, /EEXIST/);
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors[0], observationError);
+    assert.equal(error.errors[1].code, 'EEXIST');
+    return true;
+  });
+  assert.deepEqual(read(dir, 'cases.json').cases.map(row => row.result), ['fixture-case-observed', 'unknown', 'not-run']);
+  assert.equal(readFileSync(path.join(dir, 'cases.json.pending'), 'utf8'), '{');
+});
+
 test('the runner must observe at least the duration claimed by the controller', t => {
   const dir = bundle(t), receipt = read(dir, 'cases.json');
   const trial = receipt.cases.find(row => row.scenario === 'blocked-input');

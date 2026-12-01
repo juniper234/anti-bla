@@ -20,10 +20,15 @@ export function recordFixtureCases(summary, observeCase) {
     checkpoint();
     try {
       trial.result = observeCase(trial);
-    } catch (error) {
-      summary.failure = error.message;
-      checkpoint();
-      throw error;
+    } catch (observationError) {
+      summary.failure = observationError.message;
+      try {
+        checkpoint();
+      } catch (checkpointError) {
+        throw new AggregateError([observationError, checkpointError],
+          `Observation for ${trial.scenario} failed (${observationError.message}). Saving its failure receipt also failed (${checkpointError.message}).`);
+      }
+      throw observationError;
     }
     checkpoint();
   }
