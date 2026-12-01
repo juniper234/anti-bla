@@ -23,7 +23,7 @@ function transcript(scenario, challenge) {
     ...(scenario === 'parent-exit' ? ['root-exit-acknowledged', 'root-exited-leaf-alive'] : []),
     ...(scenario === 'observer-loss' ? ['leaf-witness-disposed'] : []),
     ...(scenario === 'stale-leaf-identity' ? ['stale-leaf-identity-rejected', 'tree-alive-after-rejection'] : []),
-    ...(scenario === 'blocked-input' ? ['partial-close-read', 'guardian-watchdog-exited']
+    ...(scenario === 'blocked-input' ? ['partial-close-read', 'tree-alive-with-partial-input', 'guardian-watchdog-exited']
       : scenario === 'guardian-death' ? ['guardian-alive', 'terminating-guardian', 'guardian-exited'] : ['requesting-close']),
     scenario === 'observer-loss' ? 'root-exited-leaf-unobservable-sentinel-alive' : 'tree-exited-sentinel-alive'];
   if (scenario === 'repeat-close') {
@@ -36,7 +36,7 @@ function transcript(scenario, challenge) {
       'ready-job-members', 'requesting-cancel', 'cancelled-job-accounted', 'tree-exited-sentinel-alive'];
   }
   events.push('sentinel-teardown', scenario === 'observer-loss' ? 'fixture-case-unknown' : 'fixture-case-observed');
-  const blockedTimes = [10, 20, 30, 40, 50, 30050, 30060, 30065, 30070];
+  const blockedTimes = [10, 20, 30, 40, 50, 1050, 30050, 30060, 30065, 30070];
   // Adjacent trials reuse PIDs one FILETIME tick apart, above Number's exact range.
   const firstCreation = 134405130983161840n + BigInt(scenarios.indexOf(scenario));
   const rows = events.map((event, index) => ({ run: challenge, case: scenario, event,
@@ -296,6 +296,23 @@ test('blocked input requires a consumed prefix, a watchdog exit and bounded clea
     trial.stdoutSha256 = sha256(changed);
     save(dir, 'cases.json', receipt);
     assert.throws(() => verifyEvidenceBundle(dir, identity));
+  }
+});
+
+test('a late exit observation cannot substitute for a live tree one second after the incomplete request', t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  const trial = receipt.cases.find(row => row.scenario === 'blocked-input');
+  const file = path.join(dir, 'blocked-input.jsonl'), original = readFileSync(file, 'utf8');
+  for (const sampledAt of [undefined, 1049, 1050, 30050]) {
+    let rows = original.trimEnd().split('\r\n').map(line => JSON.parse(line));
+    if (sampledAt === undefined) rows = rows.filter(row => row.event !== 'tree-alive-with-partial-input');
+    else rows.find(row => row.event === 'tree-alive-with-partial-input').elapsedMs = sampledAt;
+    const changed = rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n';
+    writeFileSync(file, changed);
+    trial.stdoutSha256 = sha256(changed);
+    save(dir, 'cases.json', receipt);
+    if (sampledAt === undefined || sampledAt < 1050) assert.throws(() => verifyEvidenceBundle(dir, identity), /Invalid fixture events/);
+    else assert.doesNotThrow(() => verifyEvidenceBundle(dir, identity));
   }
 });
 

@@ -11,7 +11,7 @@ const actionsAfterReadiness = {
   'parent-exit': ['root-exit-acknowledged', 'root-exited-leaf-alive', 'requesting-close'],
   'guardian-death': ['guardian-alive', 'terminating-guardian', 'guardian-exited'],
   'observer-loss': ['leaf-witness-disposed', 'requesting-close'],
-  'blocked-input': ['partial-close-read', 'guardian-watchdog-exited'],
+  'blocked-input': ['partial-close-read', 'tree-alive-with-partial-input', 'guardian-watchdog-exited'],
   'repeat-close': ['first-close-request', 'first-close-receipt', 'tree-exited-before-repeat', 'second-close-request', 'second-close-receipt']
 };
 const stringToken = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
@@ -159,8 +159,9 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
     if (runId === undefined) runId = row.run;
     if (row.run !== runId || row.case !== expectedScenario || row.event !== expected[i]) fail('identity or event order');
     if (!Number.isSafeInteger(row.elapsedMs) || row.elapsedMs < 0 || row.elapsedMs < elapsed || row.elapsedMs > deadlineMs) fail('elapsed time');
+    if (row.event === 'tree-alive-with-partial-input' && row.elapsedMs - elapsed < 1000) fail('partial-input observation interval');
     if (row.event === 'guardian-watchdog-exited') {
-      if (row.exitCode !== 124 || row.elapsedMs < 30000 || row.elapsedMs - elapsed < 1000) fail('guardian watchdog evidence');
+      if (row.exitCode !== 124 || row.elapsedMs < 30000) fail('guardian watchdog evidence');
       deadlineMs = Math.min(deadlineMs, row.elapsedMs + 5000);
     }
     elapsed = row.elapsedMs;

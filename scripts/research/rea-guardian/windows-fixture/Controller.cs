@@ -212,6 +212,16 @@ namespace AntiBla.FixtureQualification
                 "A fixture exited before the blocked-input observation");
             Event("partial-close-read", "");
             // Keep stdin open without sending the remaining bytes or closing the Job.
+            long sampleAt = clock.ElapsedMilliseconds + 1000;
+            long waitMs;
+            while ((waitMs = sampleAt - clock.ElapsedMilliseconds) > 0)
+            {
+                Require(!guardian.WaitForExit(Math.Min((int)waitMs, Remaining())),
+                    "Guardian exited during the partial-input observation interval");
+            }
+            Require(!root.Exited() && !leaf.Exited() && !sentinel.Exited() && !guardian.HasExited,
+                "Missing live participants while input was still incomplete");
+            Event("tree-alive-with-partial-input", "");
             Require(guardian.WaitForExit(Remaining()) && guardian.ExitCode == 124, "Missing guardian watchdog exit");
             long observedAt = clock.ElapsedMilliseconds;
             deadlineMs = Math.Min(deadlineMs, observedAt + 5000);
