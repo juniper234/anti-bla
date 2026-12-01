@@ -19,7 +19,8 @@ const save = (dir, name, value) => writeFileSync(path.join(dir, name), json(valu
 
 function transcript(scenario, challenge) {
   let events = scenario === 'cancel-before-leaf'
-    ? ['root-alive', 'sentinel-alive', 'root-awaiting-leaf-permission', 'requesting-cancel', 'cancelled-job-accounted',
+    ? ['root-alive', 'sentinel-alive', 'root-awaiting-leaf-permission', 'startup-job-accounted', 'startup-job-members',
+      'requesting-cancel', 'cancelled-job-accounted',
       'root-exited-sentinel-alive']
     : ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
     ...(scenario === 'parent-exit' ? ['root-exit-acknowledged', 'root-exited-leaf-alive'] : []),
@@ -49,6 +50,8 @@ function transcript(scenario, challenge) {
       ? { pid: 333, claimedCreationFileTime: String(firstCreation + 1n), observedCreationFileTime: String(firstCreation + 2n) } : {}),
     ...(event === 'ready-job-accounted' ? { totalProcesses: 3, activeProcesses: 3 } : {}),
     ...(event === 'ready-job-members' ? { memberPids: '111,333,444' } : {}),
+    ...(event === 'startup-job-accounted' ? { totalProcesses: 1, activeProcesses: 1 } : {}),
+    ...(event === 'startup-job-members' ? { memberPids: '111' } : {}),
     ...(event === 'cancelled-job-accounted' ? { totalProcesses: scenario === 'cancel-after-ready' ? 3 : 1, activeProcesses: 0 } : {}),
     ...(event === 'guardian-watchdog-exited' ? { exitCode: 124 } : {}),
     ...(['guardian-alive', 'guardian-exited'].includes(event) ? { pid: 444, creationFileTime: String(firstCreation + 3n) } : {}),
@@ -360,7 +363,7 @@ test('ready Job membership accepts two through six observed PIDs and rejects an 
     trial.stdoutSha256 = sha256(changed);
     save(dir, 'cases.json', receipt);
     if (count <= 6) assert.doesNotThrow(() => verifyEvidenceBundle(dir, identity));
-    else assert.throws(() => verifyEvidenceBundle(dir, identity), /ready Job member count/);
+    else assert.throws(() => verifyEvidenceBundle(dir, identity), /pre-cancel Job member count/);
   }
 });
 
@@ -421,16 +424,23 @@ test('a late exit observation cannot substitute for a live tree one second after
   }
 });
 
-test('startup cancellation requires the root barrier, one admitted process and an empty Job', t => {
+test('startup cancellation requires the witnessed root alone in the Job before cancellation and no survivors afterward', t => {
   const dir = bundle(t), receipt = read(dir, 'cases.json');
   const row = receipt.cases.find(entry => entry.scenario === 'cancel-before-leaf');
   const file = path.join(dir, row.scenario + '.jsonl'), original = readFileSync(file, 'utf8');
-  for (const [before, after] of [
-    ['root-awaiting-leaf-permission', 'leaf-alive'], ['requesting-cancel', 'requesting-close'],
-    ['"totalProcesses":1', '"totalProcesses":2'], ['"activeProcesses":0', '"activeProcesses":1'],
-    ['root-exited-sentinel-alive', 'tree-exited-sentinel-alive']
+  for (const [event, update] of [
+    ['startup-job-members', null], ['startup-job-accounted', null],
+    ['startup-job-members', { memberPids: '222' }], ['startup-job-members', { memberPids: '444' }],
+    ['startup-job-members', { memberPids: '111,444' }], ['startup-job-members', { memberPids: '0111' }],
+    ['startup-job-accounted', { activeProcesses: 0 }], ['startup-job-accounted', { totalProcesses: 2 }],
+    ['root-awaiting-leaf-permission', { event: 'leaf-alive' }], ['requesting-cancel', { event: 'requesting-close' }],
+    ['cancelled-job-accounted', { totalProcesses: 2 }], ['cancelled-job-accounted', { activeProcesses: 1 }],
+    ['root-exited-sentinel-alive', { event: 'tree-exited-sentinel-alive' }]
   ]) {
-    const changed = Buffer.from(original.replace(before, after));
+    let rows = original.trimEnd().split('\r\n').map(line => JSON.parse(line));
+    if (update === null) rows = rows.filter(item => item.event !== event);
+    else Object.assign(rows.find(item => item.event === event), update);
+    const changed = Buffer.from(rows.map(item => JSON.stringify(item)).join('\r\n') + '\r\n');
     writeFileSync(file, changed);
     row.stdoutSha256 = sha256(changed);
     save(dir, 'cases.json', receipt);

@@ -172,24 +172,23 @@ namespace AntiBla.FixtureQualification
             return total;
         }
 
-        private void RecordJobMembers(Process guardian, uint active, int rootPid, int leafPid, int sentinelPid)
+        private int[] RecordJobMembers(Process guardian, uint active, string eventName)
         {
             string[] record = GuardianLine(guardian).Split(' ');
-            Require(record.Length == 2 && record[0] == "MEMBERS", "Missing ready Job member list");
+            Require(record.Length == 2 && record[0] == "MEMBERS", "Missing Job member list");
             string[] fields = record[1].Split(',');
-            Require(fields.Length == active && fields.Length <= Program.MaxJobMembers, "Incomplete ready Job member list");
+            Require(fields.Length == active && fields.Length <= Program.MaxJobMembers, "Incomplete Job member list");
             var pids = new int[fields.Length];
             for (int i = 0; i < fields.Length; i++)
             {
                 int pid;
                 Require(Int32.TryParse(fields[i], NumberStyles.None, Program.Invariant, out pid) &&
                     pid > 0 && pid.ToString(Program.Invariant) == fields[i] && (i == 0 || pid > pids[i - 1]),
-                    "Invalid or repeated ready Job member");
+                    "Invalid or repeated Job member");
                 pids[i] = pid;
             }
-            Event("ready-job-members", ",\"memberPids\":\"" + record[1] + "\"");
-            Require(Array.IndexOf(pids, rootPid) >= 0 && Array.IndexOf(pids, leafPid) >= 0 && Array.IndexOf(pids, sentinelPid) < 0,
-                "Ready Job membership disagrees with fixture witnesses");
+            Event(eventName, ",\"memberPids\":\"" + record[1] + "\"");
+            return pids;
         }
 
         private void ObserveRepeatedClose(Process guardian, ObservedProcess root, ObservedProcess leaf, ObservedProcess sentinel)
@@ -295,6 +294,11 @@ namespace AntiBla.FixtureQualification
                         "Missing live fixture participants at startup");
                     Event("root-awaiting-leaf-permission", "");
                     uint active;
+                    uint before = RecordJobCounts(ExchangeCleanupRequest(guardian, "PIDS"), "STATUS",
+                        "startup-job-accounted", out active);
+                    int[] members = RecordJobMembers(guardian, active, "startup-job-members");
+                    Require(before == 1 && members.Length == 1 && members[0] == rootPid && !root.Exited() && !sentinelWitness.Exited(),
+                        "Startup Job does not contain only the witnessed root");
                     uint total = RecordJobCounts(RequestCleanup(guardian, true), "CANCELLED", "cancelled-job-accounted", out active);
                     Require(total == 1 && active == 0, "Startup cancellation admitted other work or left the Job occupied");
                     Require(root.WaitForExit(Remaining()) && !sentinelWitness.Exited(), "Startup cleanup observation failed");
@@ -339,7 +343,9 @@ namespace AntiBla.FixtureQualification
                         uint active;
                         uint before = RecordJobCounts(ExchangeCleanupRequest(guardian, "PIDS"), "STATUS",
                             "ready-job-accounted", out active);
-                        RecordJobMembers(guardian, active, rootPid, leafPid, sentinel.Id);
+                        int[] members = RecordJobMembers(guardian, active, "ready-job-members");
+                        Require(Array.IndexOf(members, rootPid) >= 0 && Array.IndexOf(members, leafPid) >= 0 &&
+                            Array.IndexOf(members, sentinel.Id) < 0, "Ready Job membership disagrees with fixture witnesses");
                         Require(active >= 2 && before >= active && !root.Exited() && !leaf.Exited() && !sentinelWitness.Exited(),
                             "Missing ready processes before cancellation");
                         uint after = RecordJobCounts(RequestCleanup(guardian, true), "CANCELLED", "cancelled-job-accounted", out active);

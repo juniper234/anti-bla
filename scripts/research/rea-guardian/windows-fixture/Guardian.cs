@@ -201,7 +201,7 @@ namespace AntiBla.FixtureQualification
             uint returned;
             Require(QueryProcessIds(job, JobProcessIdList, data, (uint)data.Length, out returned));
             uint count = BitConverter.ToUInt32(data, 4);
-            Require(count >= 2 && count <= Program.MaxJobMembers && count == BitConverter.ToUInt32(data, 0));
+            Require(count >= 1 && count <= Program.MaxJobMembers && count == BitConverter.ToUInt32(data, 0));
             Require(returned >= header + count * IntPtr.Size && returned <= data.Length && count == before.ActiveProcesses);
             var pids = new int[count];
             for (int i = 0; i < pids.Length; i++)
@@ -327,7 +327,7 @@ namespace AntiBla.FixtureQualification
                 string request = ReadCleanupRequest(input, output, confirmPrefix, out nonce);
                 if (request == "STATUS" || request == "PIDS")
                 {
-                    // Snapshot this Job while the ready tree is still waiting. The
+                    // Snapshot this Job while the fixture is still waiting. The
                     // controller must send CANCEL before any cleanup takes place.
                     stage = "pre-cancel-accounting";
                     Accounting beforeCancel;

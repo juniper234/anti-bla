@@ -82,7 +82,7 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
   const lines = input.slice(0, -1).split('\n').map(line => line.endsWith('\r') ? line.slice(0, -1) : line);
   const startupCancellation = expectedScenario === 'cancel-before-leaf';
   const expected = startupCancellation
-    ? ['root-alive', 'sentinel-alive', 'root-awaiting-leaf-permission', 'requesting-cancel',
+    ? ['root-alive', 'sentinel-alive', 'root-awaiting-leaf-permission', 'startup-job-accounted', 'startup-job-members', 'requesting-cancel',
       'cancelled-job-accounted', 'root-exited-sentinel-alive']
     : ['root-alive', 'sentinel-alive', 'leaf-alive', 'fixture-tree-ready',
     ...actionsAfterReadiness[expectedScenario],
@@ -90,7 +90,7 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
   expected.push('sentinel-teardown', expectedScenario === 'observer-loss' ? 'fixture-case-unknown' : 'fixture-case-observed');
   if (lines.length !== expected.length) fail('incomplete or repeated rows');
   let runId, elapsed = -1;
-  let closeNonce, closeReceipt, readyJobTotal, readyJobActive, leafIdentity, guardianIdentity, sentinelIdentity;
+  let closeNonce, closeReceipt, preCancelTotal, preCancelActive, leafIdentity, guardianIdentity, sentinelIdentity;
   let deadlineMs = expectedScenario === 'blocked-input' ? 45000 : 15000;
   const roleByPid = new Map();
   const processKeys = [];
@@ -131,31 +131,34 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
       required.push('exitCode');
       if (row.exitCode !== 23) fail('cooperative root exit code');
     }
-    if (expected[i] === 'ready-job-accounted') {
+    if (expected[i] === 'startup-job-accounted' || expected[i] === 'ready-job-accounted') {
       required.push('totalProcesses', 'activeProcesses');
-      if (!Number.isInteger(row.activeProcesses) || !Number.isInteger(row.totalProcesses) ||
+      if (startupCancellation) {
+        if (row.activeProcesses !== 1 || row.totalProcesses !== 1) fail('startup Job counts');
+      } else if (!Number.isInteger(row.activeProcesses) || !Number.isInteger(row.totalProcesses) ||
           row.activeProcesses < 2 || row.totalProcesses < row.activeProcesses || row.totalProcesses > 0xffffffff) {
         fail('ready Job counts');
       }
-      readyJobTotal = row.totalProcesses;
-      readyJobActive = row.activeProcesses;
+      preCancelTotal = row.totalProcesses;
+      preCancelActive = row.activeProcesses;
     }
-    if (expected[i] === 'ready-job-members') {
+    if (expected[i] === 'startup-job-members' || expected[i] === 'ready-job-members') {
       required.push('memberPids');
-      if (typeof row.memberPids !== 'string') fail('ready Job member list');
+      if (typeof row.memberPids !== 'string') fail('pre-cancel Job member list');
       const fields = row.memberPids.split(',');
-      if (fields.length !== readyJobActive || fields.length > 6) fail('ready Job member count');
+      if (fields.length !== preCancelActive || fields.length > 6) fail('pre-cancel Job member count');
       const members = fields.map(Number);
       for (const [index, pid] of members.entries()) {
         if (!Number.isInteger(pid) || pid < 1 || pid > 2147483647 || String(pid) !== fields[index] ||
-            (index > 0 && pid <= members[index - 1])) fail('ready Job member PID');
+            (index > 0 && pid <= members[index - 1])) fail('pre-cancel Job member PID');
       }
       const roles = members.map(pid => roleByPid.get(pid));
-      if (!roles.includes('root-alive') || !roles.includes('leaf-alive') || roles.includes('sentinel-alive')) fail('ready Job membership');
+      if (!roles.includes('root-alive') || roles.includes('sentinel-alive') ||
+          (!startupCancellation && !roles.includes('leaf-alive'))) fail('pre-cancel Job membership');
     }
     if (expected[i] === 'cancelled-job-accounted') {
       required.push('totalProcesses', 'activeProcesses');
-      if (row.totalProcesses !== (startupCancellation ? 1 : readyJobTotal) || row.activeProcesses !== 0) {
+      if (row.totalProcesses !== preCancelTotal || row.activeProcesses !== 0) {
         fail('cancellation Job counts');
       }
     }
