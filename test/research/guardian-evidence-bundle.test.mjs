@@ -75,6 +75,7 @@ function bundle(t) {
     writeFileSync(path.join(dir, `${scenario}.stderr`), stderr);
     const lost = scenario === 'observer-loss';
     return { scenario, result: lost ? 'unknown' : 'fixture-case-observed', challenge, exit: lost ? 4 : 0, signal: null,
+      runnerElapsedMs: scenario === 'blocked-input' ? 30150 : 150,
       stdoutSha256: sha256(stdout), stderrSha256: sha256(stderr), spawnError: null };
   });
   save(dir, 'cases.json', { scope: 'fixed-fixture-only', fixtureSha256, cases, providerAdmitted: false,
@@ -87,6 +88,24 @@ test('accepts a complete synthetic fixture-only bundle', async t => {
   assert.ok(Array.isArray(result.cases));
   assert.equal(result.cases.length, 9);
   assert.equal(result.cases.at(-1).result, 'unknown');
+});
+
+test('the runner must observe at least the duration claimed by the controller', t => {
+  const dir = bundle(t), receipt = read(dir, 'cases.json');
+  const trial = receipt.cases.find(row => row.scenario === 'blocked-input');
+  const last = readFileSync(path.join(dir, 'blocked-input.jsonl'), 'utf8').trimEnd().split('\n').at(-1);
+  const elapsedMs = JSON.parse(last).elapsedMs;
+  for (const runnerElapsedMs of [undefined, null, -1, 100, elapsedMs - 1, String(elapsedMs), elapsedMs + 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    trial.runnerElapsedMs = runnerElapsedMs;
+    save(dir, 'cases.json', receipt);
+    assert.throws(() => verifyEvidenceBundle(dir, identity), /runner duration/);
+  }
+  for (const runnerElapsedMs of [elapsedMs, elapsedMs + 100]) {
+    trial.runnerElapsedMs = runnerElapsedMs;
+    save(dir, 'cases.json', receipt);
+    const checked = verifyEvidenceBundle(dir, identity).cases.find(row => row.scenario === 'blocked-input');
+    assert.deepEqual([checked.elapsedMs, checked.runnerElapsedMs], [elapsedMs, runnerElapsedMs]);
+  }
 });
 
 for (const scenario of ['close', 'cancel-before-leaf', 'observer-loss']) {

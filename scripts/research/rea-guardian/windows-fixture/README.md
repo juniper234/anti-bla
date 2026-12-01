@@ -37,6 +37,8 @@ The runner compiles the fixed sources in a fresh directory, launches each case w
 
 Every completed case records a live sentinel in its final observation of the tree. The controller then stops its own sentinel through the original process handle. The separate `sentinel-teardown` record must match the sentinel's PID and creation FILETIME, confirm that Windows accepted the termination request, and report exit code 49. In the observer-loss case this confirms sentinel cleanup while the leaf outcome stays unknown.
 
+For each controller invocation, the Windows runner measures the time from just before launch until the process call returns, using its own monotonic clock. It records `runnerElapsedMs` in `cases.json`, rounded up to the next whole millisecond. Both verifiers require that interval to cover the controller's final `elapsedMs`. The outer interval includes process startup and return overhead.
+
 | Case | Action | Required observation |
 | --- | --- | --- |
 | `close` | Send the exact close request after readiness. | Guardian acknowledges close and exits successfully. Both tree processes exit. Sentinel survives. |

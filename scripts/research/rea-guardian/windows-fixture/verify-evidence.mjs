@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verifyFixtureEvents } from './verify-events.mjs';
+import { verifyFixtureTrial } from './verify-events.mjs';
 
 const scenarios = ['close', 'parent-exit', 'guardian-death', 'cancel-before-leaf', 'cancel-after-ready', 'blocked-input', 'repeat-close', 'stale-leaf-identity', 'observer-loss'];
 const sources = ['Guardian.cs', 'Observer.cs', 'Controller.cs', 'Program.cs', 'ObserverSelfCheck.cs'];
@@ -71,8 +71,9 @@ export function verifyEvidenceBundle(directory, identity) {
     assert.equal(stderr.length, 0, 'Unexpected controller error output');
     assert.equal(hash(stderr), row.stderrSha256);
     assert.equal(hash(stdout), row.stdoutSha256);
-    const verified = verifyFixtureEvents(stdout, row.scenario, row.challenge, caseByProcess);
-    return { scenario: row.scenario, result: row.result, events: verified.events, elapsedMs: verified.elapsedMs };
+    const verified = verifyFixtureTrial(stdout, row, caseByProcess);
+    return { scenario: row.scenario, result: row.result, events: verified.events,
+      elapsedMs: verified.elapsedMs, runnerElapsedMs: row.runnerElapsedMs };
   });
   return { scope: 'fixed-fixture-only', runId, attempt, commit, imageVersion: run.imageVersion,
     fixtureSha256: build.fixtureSha256, cases, providerAdmitted: false, isolationQualified: false };

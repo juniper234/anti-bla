@@ -2,9 +2,10 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verifyFixtureEvents } from './verify-events.mjs';
+import { verifyFixtureTrial } from './verify-events.mjs';
 import { buildFixture, digest } from './build-fixture.mjs';
 
 function run() {
@@ -40,7 +41,9 @@ function run() {
       if (digest(readFileSync(exe)) !== receipt.fixtureSha256) throw new Error('Changed fixture image on disk');
       status.challenge = randomBytes(16).toString('hex');
       const timeout = scenario === 'blocked-input' ? 65000 : 35000;
+      const started = performance.now();
       const outcome = spawnSync(exe, ['exercise', scenario, status.challenge], { ...options, timeout });
+      status.runnerElapsedMs = Math.ceil(performance.now() - started);
       const stdout = outcome.stdout ?? Buffer.alloc(0);
       const stderr = outcome.stderr ?? Buffer.alloc(0);
       writeFileSync(path.join(parent, scenario + '.jsonl'), stdout, { flag: 'wx' });
@@ -51,7 +54,7 @@ function run() {
       if (outcome.error || outcome.signal || outcome.status !== (observerLost ? 4 : 0) || stderr.length) {
         throw new Error('Controller did not return the expected exit for ' + scenario);
       }
-      verifyFixtureEvents(stdout, scenario, status.challenge, caseByProcess);
+      verifyFixtureTrial(stdout, status, caseByProcess);
       if (digest(readFileSync(exe)) !== receipt.fixtureSha256) throw new Error('Fixture image changed during the case');
       status.result = observerLost ? 'unknown' : 'fixture-case-observed';
     }

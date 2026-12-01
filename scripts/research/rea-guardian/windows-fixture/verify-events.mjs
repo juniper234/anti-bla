@@ -64,10 +64,15 @@ function parseRow(line) {
   return row;
 }
 
+export function verifyFixtureTrial(bytes, trial, caseByProcess) {
+  if (!Number.isSafeInteger(trial.runnerElapsedMs) || trial.runnerElapsedMs < 0) fail('missing or invalid runner duration');
+  return verifyFixtureEvents(bytes, trial.scenario, trial.challenge, caseByProcess, trial.runnerElapsedMs);
+}
+
 /** Check one complete controller JSONL transcript. It proves only the shape of
  * supplied bytes, not process identity, guest isolation, or event authenticity.
  * A suite caller supplies a fresh map for the sequential cases on one guest. */
-export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, caseByProcess) {
+export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, caseByProcess, runnerElapsedMs = Infinity) {
   if (!scenarios.has(expectedScenario)) fail('unsupported scenario');
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > MAX_BYTES) fail('byte size');
   let input;
@@ -181,6 +186,7 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
     }
   }
   if (expectedRunId !== undefined && runId !== expectedRunId) fail('transcript belongs to another invocation');
+  if (elapsed > runnerElapsedMs) fail('controller elapsed time exceeds runner duration');
   for (const key of processKeys) caseByProcess.set(key, expectedScenario);
   return Object.freeze({ schema: 'anti-bla.fixture-events-diagnostic/1', scenario: expectedScenario, runId,
     events: lines.length, elapsedMs: elapsed, status: 'observed-format-only', authenticated: false,
