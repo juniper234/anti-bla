@@ -10,7 +10,7 @@ function rows(scenario = 'close') {
     'tree-exited-sentinel-alive', 'sentinel-teardown', 'fixture-case-observed'];
   return events.map((event, i) => ({ run, case: scenario, event, elapsedMs: i * 3,
     ...(['guardian-alive', 'guardian-exited'].includes(event) ? { pid: 444, creationFileTime: '10000003' } : {}),
-    ...(event === 'guardian-exited' ? { exitCode: 47, controllerExitCode: 47 } : {}),
+    ...(event === 'guardian-exited' ? { terminationIssued: 1, exitCode: 47, controllerExitCode: 47 } : {}),
     ...(event === 'sentinel-teardown' ? { pid: 222, creationFileTime: '10000001', terminationIssued: 1, exitCode: 49 } : {}),
     ...(event === 'root-exited-leaf-alive' ? { exitCode: 23 } : {}),
     ...(i < 3 ? { pid: [111, 222, 333][i], creationFileTime: String(10000000 + i) } : {}) }));

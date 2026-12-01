@@ -257,14 +257,16 @@ namespace AntiBla.FixtureQualification
                 Require(!root.Exited() && !leaf.Exited() && !sentinel.Exited() && !witness.Exited(),
                     "Missing live participants before guardian termination");
                 Event("terminating-guardian", "");
-                StopDirect(guardian, injectedCode);
+                bool terminationIssued = StopDirect(guardian, injectedCode);
                 Require(witness.WaitForExit(Remaining()), "Guardian exit unobserved");
                 uint observedCode = witness.ExitCode();
                 uint controllerCode = unchecked((uint)guardian.ExitCode);
                 Event("guardian-exited", IdentityFields(guardian.Id, Program.Creation(guardian))
+                    + ",\"terminationIssued\":" + (terminationIssued ? "1" : "0")
                     + ",\"exitCode\":" + observedCode.ToString(Program.Invariant)
                     + ",\"controllerExitCode\":" + controllerCode.ToString(Program.Invariant));
-                Require(observedCode == injectedCode && controllerCode == injectedCode, "Guardian termination cause ambiguous");
+                Require(terminationIssued && observedCode == injectedCode && controllerCode == injectedCode,
+                    "Guardian termination cause ambiguous");
             }
         }
 

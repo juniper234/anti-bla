@@ -52,7 +52,7 @@ function transcript(scenario, challenge) {
     ...(event === 'cancelled-job-accounted' ? { totalProcesses: scenario === 'cancel-after-ready' ? 3 : 1, activeProcesses: 0 } : {}),
     ...(event === 'guardian-watchdog-exited' ? { exitCode: 124 } : {}),
     ...(['guardian-alive', 'guardian-exited'].includes(event) ? { pid: 444, creationFileTime: String(firstCreation + 3n) } : {}),
-    ...(event === 'guardian-exited' ? { exitCode: 47, controllerExitCode: 47 } : {}),
+    ...(event === 'guardian-exited' ? { terminationIssued: 1, exitCode: 47, controllerExitCode: 47 } : {}),
     ...(event === 'sentinel-teardown' ? { pid: 222, creationFileTime: String(firstCreation + 1n), terminationIssued: 1, exitCode: 49 } : {}),
     ...(event === 'root-exited-leaf-alive' ? { exitCode: 23 } : {}),
     ...(event.startsWith('first-close-') ? { requestNonce: 'a'.repeat(32) } : {}),
@@ -236,14 +236,15 @@ test('parent exit requires both the pipe acknowledgment and the witnessed cooper
   }
 });
 
-test('guardian death requires matching identity and exit status from the controller and witness', t => {
+test('guardian death requires an issued termination and matching identity and exit status', t => {
   const dir = bundle(t), receipt = read(dir, 'cases.json');
   const trial = receipt.cases.find(row => row.scenario === 'guardian-death');
   const file = path.join(dir, trial.scenario + '.jsonl'), original = readFileSync(file, 'utf8');
   const guardian = original.trimEnd().split('\r\n').map(line => JSON.parse(line)).find(row => row.event === 'guardian-alive');
   for (const update of [null, { pid: 111 }, { creationFileTime: String(BigInt(guardian.creationFileTime) - 1n) },
     { exitCode: 0, controllerExitCode: 0 }, { exitCode: 124 }, { controllerExitCode: 48 },
-    { controllerExitCode: undefined }, { exitCode: '47' }]) {
+    { controllerExitCode: undefined }, { exitCode: '47' },
+    { terminationIssued: undefined }, { terminationIssued: 0 }, { terminationIssued: '1' }]) {
     let rows = original.trimEnd().split('\r\n').map(line => JSON.parse(line));
     if (update === null) rows = rows.filter(row => !['guardian-alive', 'guardian-exited'].includes(row.event));
     else Object.assign(rows.find(row => row.event === 'guardian-exited'), update);

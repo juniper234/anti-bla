@@ -123,9 +123,9 @@ export function verifyFixtureEvents(bytes, expectedScenario, expectedRunId, case
           row.terminationIssued !== 1 || row.exitCode !== 49) fail('sentinel teardown evidence');
     }
     if (expected[i] === 'guardian-exited') {
-      required.push('pid', 'creationFileTime', 'exitCode', 'controllerExitCode');
+      required.push('pid', 'creationFileTime', 'terminationIssued', 'exitCode', 'controllerExitCode');
       if (row.pid !== guardianIdentity.pid || row.creationFileTime !== guardianIdentity.creationFileTime ||
-          row.exitCode !== 47 || row.controllerExitCode !== 47) fail('guardian termination evidence');
+          row.terminationIssued !== 1 || row.exitCode !== 47 || row.controllerExitCode !== 47) fail('guardian termination evidence');
     }
     if (expected[i] === 'root-exited-leaf-alive') {
       required.push('exitCode');
